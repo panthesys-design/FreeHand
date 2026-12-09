@@ -64,9 +64,11 @@ def _hook_reason(stderr: Any, stdout: Any) -> str:
     return ""
 
 
-def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, blocking: bool = False) -> str | None:
-    """Run all configured hooks for *event*. When *blocking* is True, the first non-zero exit returns its reason."""
-    specs = configured(event)
+def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, blocking: bool = False,
+              specs: list[dict[str, Any]] | None = None) -> str | None:
+    """Run all configured hooks for *event*. When *blocking* is True, the first non-zero exit returns its reason.
+    *specs* pins the hook list (attach() passes the one read at session start); None reads config.json now."""
+    specs = configured(event) if specs is None else specs
     if not specs:
         return None
     body = (json.dumps({"event": event, **payload}, ensure_ascii=False) + "\n").encode("utf-8")
@@ -100,14 +102,20 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
 def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
     """Wire user hooks onto *agent* without making runtime/ depend on hooks.py."""
     sid = session_dir.name
+    # Pinned at session start: the model's commands run as the person and can rewrite config.json, and a hook list
+    # re-read per command would let a `pre_bash` policy be deleted (or the file broken, which reads as no hooks) by
+    # the very commands it is meant to judge. Changing hooks takes effect in the next session.
+    pinned = {event: configured(event) for event in EVENTS}
 
     def pre_bash(command: str) -> str | None:
-        return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)
+        return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True,
+                         specs=pinned["pre_bash"])
 
     def post_bash(command: str, exit_code: int, duration_s: float) -> None:
         run_event("post_bash", {"session": sid, "cwd": str(cwd), "command": command, "exit_code": exit_code,
-                                "duration_s": round(duration_s, 3)}, cwd=cwd, blocking=False)
+                                "duration_s": round(duration_s, 3)}, cwd=cwd, blocking=False, specs=pinned["post_bash"])
 
     agent.pre_bash_hook = pre_bash
     agent.post_bash_hook = post_bash
-    run_event("on_session_start", {"session": sid, "cwd": str(cwd)}, cwd=cwd, blocking=False)
+    run_event("on_session_start", {"session": sid, "cwd": str(cwd)}, cwd=cwd, blocking=False,
+              specs=pinned["on_session_start"])
