@@ -4,6 +4,8 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,6 +17,9 @@ from freehand import hooks
 from freehand.runtime import agent as runtime
 from freehand.runtime import providers
 
+PY = f'"{Path(sys.executable).as_posix()}"'                     # quoted for bash and cmd.exe; `true` is neither
+PASS_CHECK = f'{PY} -c "import sys; sys.exit(0)"'
+FAIL3_CHECK = f'{PY} -c "import sys; sys.exit(3)"'
 SRC = Path(__file__).resolve().parents[1] / "contrib" / "taskgate" / "taskgate.py"
 _spec = importlib.util.spec_from_file_location("taskgate_under_test", SRC)
 tg = importlib.util.module_from_spec(_spec)
@@ -51,7 +56,7 @@ def gate(tmp_path, monkeypatch):
     monkeypatch.setenv("TASKGATE_HOME", str(home))
     monkeypatch.setenv("FREEHAND_SESSION", str(tmp_path / "sessions" / "s1"))
     monkeypatch.chdir(work)
-    assert tg.main(["init", "--check", "unit=python -c 'import sys; sys.exit(0)'", "--protect", "locked"]) == 0
+    assert tg.main(["init", "--check", f"unit={PASS_CHECK}", "--protect", "locked"]) == 0
     return work
 
 
@@ -116,6 +121,23 @@ def test_before_a_spec_only_simple_read_only_commands_run(gate, monkeypatch, cap
                 "git -c core.pager=x log", "ls $(whoami)", "rm textkit.py", "sed -i s/a/b/ textkit.py", "tee x"):
         assert hook_exit(monkeypatch, ev(bad)) == 2, bad
     assert "TASK GATE" in capsys.readouterr().err
+
+
+def test_the_hook_command_survives_a_space_in_the_interpreter_and_script_paths(tmp_path, monkeypatch):
+    copy = tmp_path / "gate dir" / "taskgate.py"
+    copy.parent.mkdir()
+    shutil.copy(SRC, copy)
+    monkeypatch.setenv("TASKGATE_HOME", str(tmp_path / "gate home"))
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "fh home"))
+    init = subprocess.run([sys.executable, str(copy), "init", "--check", f"unit={PASS_CHECK}"], capture_output=True,
+                          encoding="utf-8")
+    assert init.returncode == 0, init.stderr
+    command = json.loads((tmp_path / "fh home" / "config.json").read_text())["hooks"]["pre_bash"][0]["command"]
+    assert '"' in command and "gate dir" in command
+    for cmd, rc in (("ls", 0), ("touch x", 2)):
+        event = json.dumps({"event": "pre_bash", "session": "s1", "cwd": str(tmp_path), "command": cmd})
+        done = subprocess.run(command, shell=True, input=event, capture_output=True, encoding="utf-8")
+        assert done.returncode == rc, (cmd, done.stderr)
 
 
 def test_the_denial_teaches_the_exact_draft_command(gate, monkeypatch, capsys):
@@ -208,7 +230,7 @@ def test_done_fails_on_a_change_outside_scope_or_in_a_protected_path(gate, monke
 
 
 def test_done_fails_when_the_owners_check_fails(gate, monkeypatch, capsys):
-    assert tg.main(["init", "--check", "unit=python -c 'import sys; sys.exit(3)'"]) == 0
+    assert tg.main(["init", "--check", f"unit={FAIL3_CHECK}"]) == 0
     assert draft(monkeypatch, GOOD, capsys)[0] == 0
     capsys.readouterr()
     assert tg.cmd_done(None) == 1
@@ -241,7 +263,7 @@ def test_done_without_a_spec_is_refused(gate):
 def test_doctrine_must_be_read_in_full_before_work(gate, monkeypatch, tmp_path, capsys):
     doc = gate / "RULES.md"
     doc.write_text("be specific\n")
-    assert tg.main(["init", "--check", "unit=true", "--doctrine", str(doc)]) == 0
+    assert tg.main(["init", "--check", f"unit={PASS_CHECK}", "--doctrine", str(doc)]) == 0
     assert draft(monkeypatch, GOOD, capsys)[0] == 0
     assert hook_exit(monkeypatch, ev("touch x")) == 2
     assert hook_exit(monkeypatch, ev("head -1 RULES.md")) == 0           # reads are fine, but do not count
@@ -260,7 +282,7 @@ def test_launch_refuses_a_gate_that_is_not_in_place(gate, monkeypatch, tmp_path,
     assert tg.main(["launch", "--allow-writable", "--", "freehand"]) == 1
     cfg.write_text(json.dumps({"hooks": {}}))
     assert tg.main(["launch", "--allow-writable", "--", "freehand"]) == 1
-    assert tg.main(["init", "--check", "unit=true"]) == 0
+    assert tg.main(["init", "--check", f"unit={PASS_CHECK}"]) == 0
     assert tg.main(["launch", "--", "freehand"]) == 1                        # files are writable by this user
     with pytest.raises(SystemExit):
         tg.main(["launch", "--allow-writable", "--", "freehand"])
@@ -287,7 +309,7 @@ def test_a_real_agent_run_is_gated_then_unlocked(tmp_path, monkeypatch):
     home = tmp_path / "gate-home"
     monkeypatch.setenv("TASKGATE_HOME", str(home))
     work = tmp_path / "work"
-    assert tg.main(["init", "--check", "unit=true"]) == 0
+    assert tg.main(["init", "--check", f"unit={PASS_CHECK}"]) == 0
     g = tg.load_policy()["gate_cmd"]
     auto = GOOD.replace("Verify: manual: read the function and confirm it never prints", "Verify: unit")
     heredoc = f"{g} draft <<'SPEC'\n{auto}SPEC"
@@ -318,7 +340,7 @@ def test_the_gate_holds_a_muse_model_on_the_meta_model_api_wire_format(tmp_path,
     monkeypatch.setenv("TASKGATE_HOME", str(tmp_path / "gate-home"))
     monkeypatch.setenv("MODEL_API_KEY", "test-key")
     work = tmp_path / "work"
-    assert tg.main(["init", "--check", "unit=true"]) == 0
+    assert tg.main(["init", "--check", f"unit={PASS_CHECK}"]) == 0
     g = tg.load_policy()["gate_cmd"]
     auto = GOOD.replace("Verify: manual: read the function and confirm it never prints", "Verify: unit")
     srv = FakeChat([

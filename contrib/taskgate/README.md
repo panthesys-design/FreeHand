@@ -93,3 +93,7 @@ python contrib/taskgate/taskgate.py launch -- \
   Muse reply, tool-call behaviour, or how well Muse follows the spec template (no key in the build session).
 - Muse Code (Meta's own terminal agent) documents `PreToolUse` hooks, but the pages I could read do not give the hook's
   input format or exit-code rules, so the gate is not ported to it. Do not assume it works there.
+
+On Windows the hook command and `--check` commands run through `cmd.exe` (Freehand uses `shell=True`), while the model's
+commands need `bash`, which Freehand does not yet run without WSL2. See `contrib/harness2/README.md`, Windows.
+Not run there.

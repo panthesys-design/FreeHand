@@ -280,6 +280,7 @@ class FreehandAdapter:
     def _env(self, run_dir: Path) -> dict[str, str]:
         env = dict(os.environ)
         env["FREEHAND_HOME"] = str(self.home or run_dir / "home")
+        env["PYTHONUTF8"] = "1"                                # task text in on stdin and events out are UTF-8
         if self.gate_checks is not None:
             env["TASKGATE_HOME"], env["TASKGATE_STATE"] = str(run_dir / "gate"), str(run_dir / "gate-state")
         return env
@@ -320,8 +321,8 @@ class FreehandAdapter:
         argv = self.substrate.run_argv(provider=self.provider, model=self.model, api_base=self.api_base,
                                        api_key_env=self.api_key_env, effort=self.effort, freehand=self.freehand)
         try:
-            done = subprocess.run(argv, input=task, cwd=work, env=env, capture_output=True, text=True,
-                                  timeout=timeout or self.timeout)
+            done = subprocess.run(argv, input=task, cwd=work, env=env, capture_output=True, encoding="utf-8",
+                                  errors="replace", timeout=timeout or self.timeout)
             out, err, code = done.stdout, done.stderr, done.returncode
         except subprocess.TimeoutExpired as exc:
             out = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else exc.stdout or ""
@@ -367,11 +368,13 @@ class FreehandProposer(Proposer):
         if self.api_key_env and self.api_key_env in os.environ:
             env[self.api_key_env] = os.environ[self.api_key_env]
         env["FREEHAND_HOME"] = str(self.home or cwd / "home")
+        env["PYTHONUTF8"] = "1"
         argv = FreehandSubstrate().run_argv(provider=self.provider, model=self.spec.model, api_base=self.api_base,
                                             api_key_env=self.api_key_env, effort=self.spec.effort,
                                             freehand=self.freehand)
         task = (f"{system}\n\n---\n\n" if system else "") + mission
-        done = subprocess.run(argv, input=task, cwd=cwd, env=env, capture_output=True, text=True, timeout=wall)
+        done = subprocess.run(argv, input=task, cwd=cwd, env=env, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=wall)
         said, cost, status, summary = "", 0.0, "", ""
         for row in done.stdout.splitlines():
             try:

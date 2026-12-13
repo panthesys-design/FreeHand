@@ -63,6 +63,32 @@ Rollout providers are Freehand's: `anthropic` (Claude), `openai-responses` (Open
 servers), `copilot`. Each rollout leaves `executions/<run id>/` with `events.jsonl`, `work/`, `exit` and the
 harness fingerprint.
 
+## Windows
+
+Native Windows does not work today, for three reasons outside this directory. Freehand's own `main` refuses to run on
+`win32` (`src/freehand/cli.py:1169`: "requires POSIX bash"), and its bash tool needs POSIX `bash -lc`, `killpg` and
+`SIGKILL` (`src/freehand/runtime/agent.py:1513-1541`). Harness² is marked POSIX-only and calls `fcntl.flock` in
+`core/schedule.py:311` (`_write_summary`, reached by every `run_domain` task), which does not import on Windows.
+Harness² also needs Python 3.12 or 3.13 (`requires-python = ">=3.12,<3.14"`), so Python 3.14 cannot install it.
+Run all of this inside WSL2 (Ubuntu, with Python 3.12 or 3.13 and `uv`) and follow the Linux steps there.
+
+What native Windows can still do is install and import the package and run the tests that do not start Freehand.
+Prerequisites: a `uv` recent enough to read `uv.lock` (version 1, revision 5), Python 3.12 or 3.13 for the venv
+(`uv python install 3.13`), and `harness2` cloned next to this repo. In cmd.exe, from the FreeHand folder:
+
+```bat
+uv sync --extra dev --python 3.13
+uv pip install -e ..\harness2
+uv run pytest -q tests/test_harness2.py tests/test_taskgate.py tests/test_hardening.py
+```
+
+On native Windows expect the tests that launch `freehand -p` to fail with exit status 2 and the message above. These
+changes are for the day those blockers go: UTF-8 is forced for the child process (`PYTHONUTF8=1`, `encoding="utf-8"`),
+and the task gate quotes a Python or script path that contains a space. The owner's `--check` commands run through
+`cmd.exe` on Windows, so write them without `grep`, `true` or single quotes.
+
+Nothing in this section was run on Windows. See the end of this README for what stays unverified.
+
 ## What was checked, and what was not
 
 Checked here, with scripted HTTP stand-ins for the models and a scripted editor (`tests/test_harness2.py`):
@@ -82,3 +108,7 @@ Any real model. No API key or sign-in was available, so nothing here shows that 
 Muse follows the card, writes a passing spec, or that Harness² with real editors improves a Freehand harness. The
 card and controller text are a first draft of the doctrine in Harness²'s slots; whether they help is exactly what a
 real run would measure.
+
+Not run on Windows at all: every command in the Windows section, `uv sync` against `uv.lock` there, `pytest` there, the
+quoting of the gate command in `cmd.exe`, and the UTF-8 settings. Only a Linux simulation (interpreter and script paths
+containing spaces) was run.

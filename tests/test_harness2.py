@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import importlib.util
 import json
+import os
 import re
 import sys
 from decimal import Decimal
@@ -29,7 +30,11 @@ h2 = importlib.util.module_from_spec(_spec)
 sys.modules["freehand_h2_under_test"] = h2
 _spec.loader.exec_module(h2)
 
-SYSTEM = "Reconcile the ledger: run `python3 scripts/summarize.py ledger.csv > answer.txt`\n"
+_tg = importlib.util.spec_from_file_location("taskgate_for_h2_test", SRC.parent.parent / "taskgate" / "taskgate.py")
+tg = importlib.util.module_from_spec(_tg)
+_tg.loader.exec_module(tg)
+PY = f"'{Path(sys.executable).as_posix()}'"                     # this interpreter, quoted for bash (JSON keeps ' as is)
+SYSTEM = f"Reconcile the ledger: run `{PY} scripts/summarize.py ledger.csv > answer.txt`\n"
 SUMMARIZE = """import csv
 import sys
 from decimal import Decimal
@@ -46,7 +51,7 @@ Out of scope: ledger.csv, scripts, every other file
 Assumptions: none
 AC-001: the total is written
 Given: ledger.csv with one amount column of signed decimals
-When: python3 scripts/summarize.py ledger.csv is run and its output saved
+When: scripts/summarize.py is run on ledger.csv and its output saved
 Then: answer.txt holds one line starting with Total: and two decimal places
 Must not: change ledger.csv or any file under scripts
 Verify: answer
@@ -146,7 +151,7 @@ def test_a_rollout_reaches_the_model_on_each_wire_format_with_the_harness_and_ru
     assert "Reconcile the ledger" in first and "PE002" in first and "Code Aid" in first
     assert ad.delivered(run) and ad.deliverable_text(run) == "Total: 105.25\n"     # the base script's known defect
     shown = ad.trajectory(run, obs_trunc=50_000)
-    assert "[ACTION] bash: python3 scripts/summarize.py ledger.csv > answer.txt" in shown
+    assert f"[ACTION] bash: {PY} scripts/summarize.py ledger.csv > answer.txt" in shown
     assert "[OBSERVATION]" in shown and "[ASSISTANT] Total written to answer.txt." in shown
     assert ad.execute("ledger-1", None, "base-1") == run and len(srv.requests) == 2    # idempotent by run id
 
@@ -171,17 +176,19 @@ def test_harness2_improves_the_freehand_harness_and_carries_the_lesson_to_the_ne
 
 
 def test_the_task_gate_holds_a_rollout_until_its_spec_passes(tmp_path, monkeypatch):
-    gate = f"{sys.executable} {h2.TASKGATE}"
+    gate = f"{tg.shell_word(tg.fwd(sys.executable))} {tg.shell_word(tg.fwd(os.path.realpath(h2.TASKGATE)))}"
     steps = ["echo early > answer.txt", f"{gate} draft <<'SPEC'\n{SPEC}SPEC",
-             "python3 scripts/summarize.py ledger.csv > answer.txt", f"{gate} done"]
+             f"{PY} scripts/summarize.py ledger.csv > answer.txt", f"{gate} done"]
 
     def gated(body):
         done = sum(1 for m in body["messages"] if m.get("role") == "tool")
         return {"tool_calls": [("bash", {"command": steps[done]})]} if done < len(steps) else {"content": "done"}
 
+    check = (f'"{Path(sys.executable).as_posix()}" -c '
+             '"import sys; sys.exit(not open(\'answer.txt\').read().startswith(\'Total: \'))"')
     monkeypatch.setitem(WIRES, "chat-completions", (lambda: FakeChat([gated] * 20), "openai-chat", "/v1", ""))
     ad, srv = adapter_for(tmp_path, monkeypatch, "chat-completions",
-                          gate_checks={"answer": "grep -q '^Total: ' answer.txt"})
+                          gate_checks={"answer": check})
     try:
         run = ad.execute("ledger-1", None, "gated-1")
     finally:
