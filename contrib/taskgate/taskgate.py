@@ -30,9 +30,8 @@ HOOK_EVENTS = ("pre_bash", "post_bash")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".pytest_cache", ".mypy_cache"}
 MAX_SPEC_CHARS = 20000
 MAX_FILES = 20000
-MAX_FILE_BYTES = 2_000_000
 READ_ONLY_HEADS = {"ls", "cat", "head", "tail", "wc", "pwd", "grep", "rg", "find", "tree", "stat", "file"}
-READ_ONLY_GIT = {"status", "log", "diff", "show", "ls-files", "rev-parse", "branch"}
+READ_ONLY_GIT = {"status", "log", "diff", "show", "ls-files", "rev-parse"}
 SHELL_META = set(";&|<>`$(){}\\\n\r")
 VAGUE = ["correctly", "properly", "appropriately", "as expected", "as needed", "works", "working", "well", "nice",
          "good", "better", "robust", "secure", "securely", "efficient", "efficiently", "fast", "clean", "simple",
@@ -129,11 +128,12 @@ def tree_snapshot(root: str) -> dict:
             try:
                 if os.path.islink(full):
                     out[rel] = "link:" + os.readlink(full)
-                elif os.path.getsize(full) > MAX_FILE_BYTES:
-                    out[rel] = f"big:{os.path.getsize(full)}"
                 else:
+                    digest = hashlib.sha256()
                     with open(full, "rb") as f:
-                        out[rel] = sha(f.read())
+                        for block in iter(lambda: f.read(1024 * 1024), b""):
+                            digest.update(block)
+                    out[rel] = digest.hexdigest()
             except OSError:
                 out[rel] = "unreadable"
             if len(out) > MAX_FILES:
@@ -269,6 +269,9 @@ def check_spec(text: str, policy: dict) -> tuple:
                 errors.append(f"{i} verify: '{v}' is not an owner check; use one of: {known}")
     if acs and not automated:
         errors.append("at least one AC must Verify with an owner check, or nothing can PASS")
+    missing_checks = sorted(set(names) - {ac.get("verify") for ac in acs})
+    if missing_checks:
+        errors.append("missing acceptance criteria for owner checks: " + ", ".join(missing_checks))
     return spec, errors
 
 
@@ -484,7 +487,7 @@ def evaluate(session: str, cwd: str, pol: dict) -> dict:
     scope = spec["in_scope"]
     outside = [p for p in changed if not in_any(p, scope)]
     touched_protected = [p for p in changed if in_any(p, pol.get("protect", []))]
-    wanted = sorted({ac["verify"] for ac in spec["acs"] if ac["verify"] in pol["checks"]})
+    wanted = sorted(pol["checks"])  # every owner check is mandatory, not model-selected
     results = {n: run_check(pol["checks"][n], cwd, int(pol.get("check_timeout", 900))) for n in wanted}
     manual = [ac["id"] for ac in spec["acs"] if ac["verify"].lower().startswith("manual:")]
     reasons = [f"check '{n}' exited {r['exit']}" for n, r in results.items() if r["exit"] != 0]
@@ -587,7 +590,7 @@ def cmd_launch(a: argparse.Namespace) -> int:
     if cmd_doctor(a) != 0:
         print("launch refused", file=sys.stderr)
         return 1
-    if [p for p in (freehand_home() / "config.json", gate_home() / "policy.json") if os.access(p, os.W_OK)] \
+    if [p for p in (freehand_home() / "config.json", gate_home() / "policy.json", Path(load_policy()["script"])) if os.access(p, os.W_OK)] \
             and not a.allow_writable:
         print("launch refused: the agent's user can write the gate files. Harden them (README.md) or pass "
               "--allow-writable to accept the risk.", file=sys.stderr)
