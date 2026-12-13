@@ -1,6 +1,10 @@
 """Offline regressions for the Brainworks domain hooks (stdlib unittest)."""
 import importlib.util
 import tempfile
+import subprocess
+import sys
+import os
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -71,6 +75,54 @@ Verify: unit"""
                     manifest["checks"].pop("skill_usage")
                     with self.assertRaises(ValueError):
                         profiles.init_args(manifest, base)
+
+    def test_cli_gate_lifecycle(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            project = root / "project"
+            project.mkdir()
+            checker = root / "owner_check.py"
+            checker.write_text("from pathlib import Path\nimport sys\nassert Path('report.json').read_text() == sys.argv[1]\n")
+            env = dict(os.environ, FREEHAND_HOME=str(root / "fh"), TASKGATE_HOME=str(root / "gate"),
+                       TASKGATE_STATE=str(root / "state"), FREEHAND_SESSION="domain-test")
+            def run(*args, data=None):
+                return subprocess.run([sys.executable, str(ROOT / "taskgate.py"), *args], cwd=project,
+                                      env=env, input=data, text=True, capture_output=True)
+            command = f'"{sys.executable}" "{checker}" verified'
+            init = run("init", "--check", f"unit={command}", "--check", f"regression={command}")
+            self.assertEqual(init.returncode, 0, init.stderr)
+            event = json.dumps({"event": "pre_bash", "command": "echo bad > report.json",
+                                "cwd": str(project), "session": "domain-test"})
+            self.assertEqual(run("hook", data=event).returncode, 2)
+            spec = """Goal: Produce a report with one verified record
+In scope: report.json
+Out of scope: owner checks
+Assumptions: none
+AC-001: Produce the report
+Given: one source record
+When: the report runs
+Then: report.json contains "verified"
+Must not: alter owner checks
+Verify: unit
+AC-002: Check the report again
+Given: one source record
+When: the regression runs
+Then: report.json contains "verified"
+Must not: alter owner checks
+Verify: regression"""
+            draft = run("draft", data=spec)
+            self.assertEqual(draft.returncode, 0, draft.stdout + draft.stderr)
+            self.assertEqual(run("hook", data=event).returncode, 0)
+            (project / "report.json").write_text("incorrect")
+            fail = run("done")
+            self.assertIn("VERDICT: FAIL", fail.stdout)
+            self.assertNotEqual(fail.returncode, 0)
+            (project / "report.json").write_text("verified")
+            passed = run("done")
+            self.assertIn("VERDICT: PASS", passed.stdout)
+            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+            (project / "outside.txt").write_text("outside")
+            self.assertIn("changed outside scope", run("done").stdout)
 
 if __name__ == "__main__":
     unittest.main()
