@@ -9,9 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from fake_providers import FakeChat
 from fakes import FakeResponses, call, make_session, say, transcript
 from freehand import hooks
 from freehand.runtime import agent as runtime
+from freehand.runtime import providers
 
 SRC = Path(__file__).resolve().parents[1] / "contrib" / "taskgate" / "taskgate.py"
 _spec = importlib.util.spec_from_file_location("taskgate_under_test", SRC)
@@ -309,3 +311,34 @@ def test_a_real_agent_run_is_gated_then_unlocked(tmp_path, monkeypatch):
     assert outs[2].startswith("[exit 0") or "exit 0" in outs[2]
     assert (work / "textkit.py").read_text() == "build\n"
     assert "VERDICT: PASS" in outs[3]
+
+
+def test_the_gate_holds_a_muse_model_on_the_meta_model_api_wire_format(tmp_path, monkeypatch):
+    """Meta's API is Chat Completions at <base>/v1 with a Bearer key (its docs); a fake serves that shape here."""
+    monkeypatch.setenv("TASKGATE_HOME", str(tmp_path / "gate-home"))
+    monkeypatch.setenv("MODEL_API_KEY", "test-key")
+    work = tmp_path / "work"
+    assert tg.main(["init", "--check", "unit=true"]) == 0
+    g = tg.load_policy()["gate_cmd"]
+    auto = GOOD.replace("Verify: manual: read the function and confirm it never prints", "Verify: unit")
+    srv = FakeChat([
+        {"tool_calls": [("bash", {"command": "echo build > textkit.py"})]},      # refused: no spec
+        {"tool_calls": [("bash", {"command": f"{g} draft <<'SPEC'\n{auto}SPEC"})]},
+        {"tool_calls": [("bash", {"command": "echo build > textkit.py"})]},      # allowed now
+        {"tool_calls": [("bash", {"command": f"{g} done"})]},
+        {"content": "done"},
+    ])
+    try:
+        h = make_session(tmp_path, srv.url + "/v1", provider=providers.CHAT, api_key_env="MODEL_API_KEY",
+                         model="muse-spark-1.3", pricing_per_token=None)
+        agent = runtime.Agent(h)
+        hooks.attach(agent, h, work)
+        assert agent.run() == 0
+    finally:
+        srv.close()
+    assert srv.paths[0] == "/v1/chat/completions" and srv.headers[0]["authorization"] == "Bearer test-key"
+    assert all(r["model"] == "muse-spark-1.3" for r in srv.requests)
+    tool_msgs = [m["content"] for m in srv.requests[-1]["messages"] if m.get("role") == "tool"]
+    assert "blocked by hook: TASK GATE" in tool_msgs[0] and "SPEC PASS" in tool_msgs[1]
+    assert "VERDICT: PASS" in tool_msgs[3]
+    assert (work / "textkit.py").read_text() == "build\n"
