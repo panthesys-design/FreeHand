@@ -43,10 +43,20 @@ run_domain(adapter.domain, adapter.tasks(), 2, adapter=adapter, prop=Proposer(ed
            runs_root=adapter.spec.runs_root, library_root="runs/mine/library", modes=("agg",))
 ```
 
-The editor is Harness²'s own and runs outside Freehand: its `opencode` channel needs OpenCode installed by
-`harness2-setup` and reads the provider's key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`); its `claude_cli` channel
-starts the Claude Code CLI with `--dangerously-skip-permissions` and is hard-wired to Claude on Google Vertex AI.
-Neither can use a ChatGPT sign-in.
+The editor can be Freehand too, so one sign-in or key serves rollouts and editor. Harness²'s own editors
+(`opencode`, `claude_cli`) cannot use a ChatGPT sign-in. `FreehandProposer` runs each editor session through
+`freehand -p - --json` instead, keeping Harness²'s retries, cache, audit and harvest of edited files:
+
+```python
+editor = ChannelSpec("opencode", "<model id>")          # kind "opencode" only picks the transport that is replaced
+fh = dict(provider="openai-responses", api_key_env="OPENAI_API_KEY",
+          home=Path("<signed-in Freehand home>"))       # home: for a ChatGPT sign-in
+adapter = h2.FreehandAdapter(..., editor=editor, **fh)  # same spec as the Proposer, or the selector reverts to OpenCode
+prop = h2.FreehandProposer(editor, **fh)
+```
+
+The editor may also take `api_base=`, `freehand=` (the argv prefix) and the spec's `effort`. Freehand has no
+system-prompt flag, so the system text goes ahead of the mission in the task.
 
 Rollout providers are Freehand's: `anthropic` (Claude), `openai-responses` (OpenAI key; or a ChatGPT sign-in, for which pass
 `home=` pointing at the signed-in Freehand home), `openai-chat` with `api_base` (Meta Muse, OpenRouter, local
@@ -62,9 +72,13 @@ Checked here, with scripted HTTP stand-ins for the models and a scripted editor 
 - a full Harness² round over two tasks: base rollouts show the seeded defect, the edited harness fixes it, the
   result is selected, and the lesson is in the library before the second task;
 - the task gate refuses a rollout's first write, accepts the spec, and reports `VERDICT: PASS`;
+- `FreehandProposer` sessions edit the harness on disk through a real `freehand -p` process, and a full round
+  with Freehand as both executor and editor (scripted model for edit, select and lesson) improves the harness;
 - an edit that alters the rule card, or adds a plugin or subagent, is rejected.
 
-Not checked: any real model. No API key or sign-in was available, so nothing here shows that Claude, a GPT model or
+Not checked: `FreehandProposer` against a real model or a ChatGPT sign-in (the sign-in path is only the `home=`
+setting, untried here), and whether a real model finishes an editor session with only Freehand's bash tool.
+Any real model. No API key or sign-in was available, so nothing here shows that Claude, a GPT model or
 Muse follows the card, writes a passing spec, or that Harness² with real editors improves a Freehand harness. The
 card and controller text are a first draft of the doctrine in Harness²'s slots; whether they help is exactly what a
 real run would measure.

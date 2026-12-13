@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from harness2.core import runmark, tree
+from harness2.core.proposer import Proposer
 from harness2.core.spec import BenchPrompts, BenchSpec, ChannelSpec
 from harness2.substrate.base import Install
 from harness2.substrate.opencode import OPENCODE_SURFACE
@@ -344,6 +345,51 @@ class FreehandAdapter:
 
     def deliverable_files(self, run_dir: Path) -> dict[str, str]:
         return {self.deliverable: self.deliverable_text(run_dir)} if self.delivered(run_dir) else {}
+
+
+@dataclass
+class FreehandProposer(Proposer):
+    """Harness²'s editor, run through `freehand -p - --json` so one Freehand sign-in or key serves rollouts and editor.
+
+    `Proposer.call` keeps its retries, cache, audit trail and harvest. Only the transport differs: build it on a
+    ChannelSpec of kind "opencode" (the kind only picks the transport method, which is overridden here) with the
+    model name. `home` is FREEHAND_HOME (give a signed-in one for a ChatGPT sign-in; left out, an empty one per
+    session, which suits a key). `api_key_env` names the key variable, which is passed through the env scrub."""
+
+    provider: str = ""
+    api_base: str = ""
+    api_key_env: str = ""
+    home: Path | None = None
+    freehand: Sequence[str] = ()
+
+    def _opencode(self, cwd: Path, mission: str, system: str, wall: int) -> tuple[str, float, str]:
+        env = self.env()
+        if self.api_key_env and self.api_key_env in os.environ:
+            env[self.api_key_env] = os.environ[self.api_key_env]
+        env["FREEHAND_HOME"] = str(self.home or cwd / "home")
+        argv = FreehandSubstrate().run_argv(provider=self.provider, model=self.spec.model, api_base=self.api_base,
+                                            api_key_env=self.api_key_env, effort=self.spec.effort,
+                                            freehand=self.freehand)
+        task = (f"{system}\n\n---\n\n" if system else "") + mission
+        done = subprocess.run(argv, input=task, cwd=cwd, env=env, capture_output=True, text=True, timeout=wall)
+        said, cost, status, summary = "", 0.0, "", ""
+        for row in done.stdout.splitlines():
+            try:
+                ev = json.loads(row)
+            except ValueError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "text":
+                said += str(ev.get("delta", ""))
+            elif ev.get("type") == "tool_end":
+                said = ""                                      # the reply is what the model says after its last tool
+            elif ev.get("type") == "result":
+                status, summary = str(ev.get("status", "")), str(ev.get("summary", ""))
+                cost = float((ev.get("usage") or {}).get("cost_usd") or 0.0)
+        if status != "done":
+            return "", cost, f"freehand {status or 'rc=%d' % done.returncode}: {summary or done.stderr[-300:]}"
+        return said, cost, ""
 
 
 _BAD = re.compile(r"benchmark|evaluation|grader|rubric|score", re.I)

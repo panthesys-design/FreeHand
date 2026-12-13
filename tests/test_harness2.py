@@ -21,6 +21,7 @@ from fakes import FakeResponses, call, say  # noqa: E402
 from harness2.core import tree  # noqa: E402
 from harness2.core.proposer import Proposer, Reply  # noqa: E402
 from harness2.core.schedule import run_domain  # noqa: E402
+from harness2.core.spec import ChannelSpec  # noqa: E402
 
 SRC = Path(__file__).resolve().parents[1] / "contrib" / "harness2" / "freehand_h2.py"
 _spec = importlib.util.spec_from_file_location("freehand_h2_under_test", SRC)
@@ -230,3 +231,79 @@ def test_the_trajectory_reader_skips_what_it_cannot_read(tmp_path):
     shown = h2.render_events(log, obs_trunc=10, max_chars=10_000)
     assert shown == "[ACTION] bash: ls\n[OBSERVATION]\n" + "x" * 10 + "\n[ERROR] error: no credentials"
     assert h2.render_events(tmp_path / "missing", obs_trunc=10, max_chars=10) == ""
+
+
+def editor_for(tmp_path, srv, **more):
+    spec = ChannelSpec("opencode", "scripted-editor", effort="")
+    return h2.FreehandProposer(spec, audit_dir=tmp_path / "audit", provider="openai-chat", api_base=srv.url + "/v1",
+                               api_key_env="H2_TEST_KEY", freehand=[sys.executable, "-m", "freehand"], **more)
+
+
+def test_the_editor_runs_through_freehand_and_its_edit_is_harvested_from_the_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("H2_TEST_KEY", "test-key")
+    context = tmp_path / "ctx"
+    (context / "harness").mkdir(parents=True)
+    (context / "harness" / "guardrails.md").write_text("- be careful\n")
+    edit = "echo '- check signs' >> context/harness/guardrails.md"
+
+    def reply(body):
+        sent = json.dumps(body)
+        if '"role": "tool"' in sent:
+            return {"content": "<notes>Added a sign check.</notes>"}
+        return {"tool_calls": [("bash", {"command": edit})]} if "EDIT-MISSION" in sent and "EDIT-SYSTEM" in sent \
+            else {"content": "the system text or mission did not arrive"}
+
+    srv = FakeChat([reply] * 4)
+    try:
+        out = editor_for(tmp_path, srv).call("EDIT-MISSION", context, "edit.t1", system="EDIT-SYSTEM",
+                                             harvest="context/harness")
+    finally:
+        srv.close()
+    assert out.ok and out.text == "<notes>Added a sign check.</notes>", out
+    assert (out.workspace / "guardrails.md").read_text() == "- be careful\n- check signs\n"
+    assert (context / "harness" / "guardrails.md").read_text() == "- be careful\n"      # the original is untouched
+    assert srv.headers[0]["authorization"] == "Bearer test-key"
+
+
+def editor_model(body):
+    """One fake model playing Harness²'s editor roles. It acts as a model would: reads the mission it was sent to see
+    which role it has, runs a bash command against the context directory, then answers from what the command printed."""
+    first = next(m["content"] for m in body["messages"] if m["role"] == "user")
+    ran = [m["content"] for m in body["messages"] if m["role"] == "tool"]
+    if "You are choosing which" in first:
+        if not ran:
+            return {"tool_calls": [("bash", {"command": "grep -lE 'Total: (85.15|20.25)' context/candidates/*.md"})]}
+        chosen = re.search(r"candidates/([^/\s]+)\.md", ran[-1]).group(1)
+        return {"content": f"<why>The signed total matches the source ledger.</why>\n```choice\n{chosen}\n```"}
+    if "You are adapting" in first or "You are composing" in first:
+        if not ran:
+            fix = "sed -i 's/ if amount > 0//' context/harness/scripts/summarize.py"
+            return {"tool_calls": [("bash", {"command": fix})]}
+        return {"content": "<notes>Keep signed amounts: the base total omitted credits in the source ledger.</notes>"}
+    return {"content": ("<edits>\ncomponent: scripts/summarize.py\ncandidates: inv1\n"
+                        "change: dropped the positive-only filter from the amount sum\n"
+                        "observed: the probe total included the credits the base run omitted\nverdict: helped\n"
+                        "</edits>\n\n<experience>\ncue: When a ledger includes credits and debits\n"
+                        "lesson: Include both signs when summing in scripts/summarize.py.\n"
+                        "evidence: The scripts/summarize.py row -- the probe total changed once the filter went.\n"
+                        "confidence: high for this observed arithmetic contrast\n</experience>")}
+
+
+def test_harness2_improves_the_harness_with_freehand_as_both_executor_and_editor(tmp_path, monkeypatch):
+    spec = ChannelSpec("opencode", "scripted-editor", effort="")
+    ad, rollouts = adapter_for(tmp_path, monkeypatch, "chat-completions", editor=spec)
+    model = FakeChat([editor_model] * 200)
+    editor = editor_for(tmp_path, model)
+    assert editor.spec == ad.spec.channels["selector"]       # equal specs keep the selector on this editor
+    try:
+        result = run_domain("accounting", ad.tasks(), 2, adapter=ad, prop=editor, runs_root=ad.spec.runs_root,
+                            library_root=tmp_path / "library", modes=("agg",))
+    finally:
+        rollouts.close()
+        model.close()
+    assert (result["done"], result["failed"]) == (2, 0), result
+    assert [t["library_entries_before"]["agg"] for t in result["tasks"]] == [0, 1]
+    answers = {str(p.relative_to(ad.root)): p.read_text() for p in (ad.root / "executions").rglob("work/answer.txt")}
+    by_task = {tid: {v for k, v in answers.items() if f"/{tid}/" in k} for tid in LEDGERS}
+    assert by_task == {"ledger-1": {"Total: 105.25\n", "Total: 85.15\n"},
+                       "ledger-2": {"Total: 35.50\n", "Total: 20.25\n"}}, answers
