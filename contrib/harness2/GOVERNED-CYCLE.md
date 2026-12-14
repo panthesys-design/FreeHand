@@ -108,3 +108,49 @@ actual editor diff, holdout outcomes, independent gates and candidate receipt.
 Prove a later independent assignment consumes the qualified edit and avoids the
 failure; reject a rule-weakening and regression candidate. No changes to active Sprite
 Working or production Freehand until this is demonstrated.
+
+
+## Native qualification update — 2026-12-13 Eastern
+
+The earlier Linux compatibility blocker is superseded: Ubuntu WSL2 on SophiaStation,
+ordinary user bbw-worker, isolated Python 3.12.16, Freehand 0.1.3 and pinned
+Harness² 0.1.0 at 6868817518876de8fd170c6a8354daca273b6191.
+
+- Native selected integration suite: 88 passed, 10 Node-dependent skips.
+- Guarded native ledger test at f530f6a: 1 passed. Independent holdout baseline
+  Total: 35.50, candidate Total: 20.25; qualified candidate retained, no promotion.
+- Follow-through regression at afb971daa798b10c788a401cb6f844eb437d44e1:
+  one actual local Qwen2.5:3b proposal (43 generated tokens) selected the bounded
+  readback-and-validation method. No external API or paid inference. The model was
+  offered three method choices and did not generate or execute code.
+  The native scheduler, CLI executor/editor and Taskgate then exercised the
+  approved edit using scripted loopback providers. This is not autonomous
+  real-model self-editing qualification.
+- Training task plus two distinct held-out report fixtures. Original method
+  produced files but no readback evidence: both holdouts failed independently
+  (exit 1). Candidate: both passed independently and passed Taskgate (exit 0).
+  Corrupt-output negative control on a copy: rejected (exit 1).
+- Candidate tree SHA-256
+  0141bf8767d3fe538ab6caca2d7861c05b7750fc363a281968014523083f4d31;
+  baseline 38bd62ca4853dc01b5f4fb063c30533b81c635151dedae0a3c14141c590919d5.
+  Original unchanged; only scripts/report.py changed; promoted=false.
+- First run used deterministic fixture after Windows-to-WSL proposal path
+  conversion failed. Retained its evidence. Corrected path and ran separate
+  real-proposal qualification: 1 passed in 14.15s, exit 0.
+- Evidence on SophiaStation:
+  /home/bbw-worker/brainworks-harness-lab-20261213/followthrough-real-proposal-evidence/test_native_followthrough_qual0/
+  contains proposal.json, h2/qualified-candidate/qualification.json, native
+  execution traces, quarantined reflection and corruption-negative.json.
+  JUnit SHA-256 73c338eefdd9879650f34fe57121970a8b8a9fdaecf6321effae160df3ad4ebe.
+  The original model request/response are retained locally, not published.
+- PE 0.2.17 and Code Aid CA-0.2.2-r0003 canonical hashes verified on Desktop91.
+  Native regression uses explicit fixture doctrine, not actual canonical enforcement.
+  Freehand Mobile published instructions recovered despite skill retrieval error.
+  SophiaStation relay preflight PASS, no active workers, no approved native H² recipe.
+
+Next qualification: design and validate a narrowly scoped Windows relay recipe
+for native harness verification with fixed inputs and actual evidence; do not
+add a general arbitrary-command or autonomous execution route. Full real-model
+self-editing with independently isolated authority and shared cross-agent
+admission remain unproven. Do not merge or deploy this candidate as universal
+enforcement. Existing production relay untouched.
