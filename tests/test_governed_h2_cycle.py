@@ -170,7 +170,7 @@ class GuardedCycleTests(unittest.TestCase):
         for pin in self.pins:
             args += ["--doctrine", str(pin)]
         run(*args)
-        spec = """Goal: Produce verified answer
+        spec = """Goal: Produce a verified answer from the source
 In scope: answer.txt
 Out of scope: owner checks
 Assumptions: none
