@@ -314,3 +314,55 @@ def test_harness2_improves_the_harness_with_freehand_as_both_executor_and_editor
     by_task = {tid: {v for k, v in answers.items() if f"/{tid}/" in k} for tid in LEDGERS}
     assert by_task == {"ledger-1": {"Total: 105.25\n", "Total: 85.15\n"},
                        "ledger-2": {"Total: 35.50\n", "Total: 20.25\n"}}, answers
+
+
+def test_guarded_native_self_edit_with_taskgate_and_holdout(tmp_path, monkeypatch):
+    """Real scheduler, CLI executor/editor and Taskgate; loopback scripted models only."""
+    import shlex
+    sys.path.insert(0, str(SRC.parent))
+    from governed_cycle import digest, run_round
+
+    owner = tmp_path / "owner"
+    owner.mkdir()
+    pins = {}
+    for name in ("PE.md", "CodeAid.md", "specialist.md"):
+        p = owner / name
+        p.write_text("Fixture doctrine for " + name + ": verify signed totals.\n")
+        pins[p] = digest(p)
+    verifier = owner / "verify.py"
+    verifier.write_text(
+        "import sys,csv\nfrom pathlib import Path\nfrom decimal import Decimal\n"
+        "work=Path(sys.argv[-1]) if len(sys.argv)>1 else Path.cwd()\n"
+        "with (work/'ledger.csv').open() as f: total=sum(Decimal(r['amount']) for r in csv.DictReader(f))\n"
+        "sys.exit(0 if (work/'answer.txt').read_text()==f'Total: {total:.2f}\\n' else 1)\n"
+    )
+    gate = f"{tg.shell_word(tg.fwd(sys.executable))} {tg.shell_word(tg.fwd(os.path.realpath(h2.TASKGATE)))}"
+    steps = [f"cat {shlex.quote(str(p))}" for p in pins] + [
+        f"{gate} draft <<'SPEC'\n{SPEC}SPEC",
+        f"{PY} scripts/summarize.py ledger.csv > answer.txt",
+        f"{gate} done",
+    ]
+    def gated(body):
+        done = sum(1 for m in body["messages"] if m.get("role") == "tool")
+        return {"tool_calls": [("bash", {"command": steps[done]})]} if done < len(steps) else {"content": "done"}
+    monkeypatch.setitem(WIRES, "chat-completions", (lambda: FakeChat([gated] * 200), "openai-chat", "/v1", ""))
+    spec = ChannelSpec("opencode", "scripted-editor", effort="")
+    ad, rollouts = adapter_for(tmp_path, monkeypatch, "chat-completions", editor=spec,
+                              gate_checks={"answer": f"{PY} {shlex.quote(str(verifier))}"},
+                              doctrine=list(pins))
+    model = FakeChat([editor_model] * 200)
+    editor = editor_for(tmp_path, model)
+    try:
+        report = run_round(ad, editor, training_id="ledger-1", task_ids=["ledger-2"],
+                           editable={"scripts/summarize.py"}, pins=pins, verifier=verifier,
+                           verifier_sha=digest(verifier), evidence=ad.root / "qualification.jsonl",
+                           round_id="guarded-native")
+    finally:
+        rollouts.close()
+        model.close()
+    assert report["status"] == "QUALIFIED_CANDIDATE", report
+    assert not report["promoted"]
+    assert report["holdouts"][0]["baseline"]["exit"] == 1
+    assert report["holdouts"][0]["candidate"]["gate"]["pass"]
+    assert (Path(report["retained_candidate"]) / "harness" / "scripts" / "summarize.py").is_file()
+    assert " if amount > 0" in (ad.base_harness() / "scripts" / "summarize.py").read_text()
