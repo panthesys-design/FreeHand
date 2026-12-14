@@ -21,7 +21,7 @@
             "type": "command",
             "command": "node \"${PLUGIN_ROOT}/hooks/user_prompt_submit.mjs\"",
             "statusMessage": "Loading PE host guard",
-            "additionalContextLimit": 1800
+            "additionalContextLimit": 4000
           }
         ]
       }
