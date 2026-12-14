@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from typing import Mapping
 
 
@@ -127,7 +128,8 @@ def qualify_holdouts(adapter, baseline: Path, candidate: Path, *, task_ids: list
             if fingerprint(root) != hashes[label]:
                 raise ValueError("tree changed since admission")
             rd = adapter.execute(task, root, f"{round_id}-{i}-{label}")
-            row[label] = verify_run(rd, task, verifier, verifier_sha)
+            row[label] = (adapter.verify(rd, task) if isinstance(adapter, ScopedAdapter)
+                          else verify_run(rd, task, verifier, verifier_sha))
             row[label]["run_dir"] = str(rd)
             if fingerprint(root) != hashes[label]:
                 raise ValueError("tree modified by rollout")
@@ -160,7 +162,7 @@ class ScopedAdapter:
         self.read_tree = read_tree
         self.budget = budget
         self.runs = {}
-        self.busy = False
+        self.lock = threading.Lock()
 
     def __getattr__(self, name):
         # Do not expose a batch execution route that bypasses the guard.
@@ -175,26 +177,88 @@ class ScopedAdapter:
     def execute(self, task_id, harness_dir, run_id, **kwargs):
         check_doctrine(self.pins)
         self.validate_tree(self.read_tree(harness_dir or self.adapter.base_harness()))
-        if self.busy or run_id in self.runs or len(self.runs) >= self.budget:
-            raise ValueError("duplicate, concurrent, or over-budget rollout")
-        rd = Path(self.adapter.root) / "executions" / run_id
-        if rd.exists():
-            raise ValueError("existing rollout is not safe to overwrite")
-        self.runs[run_id] = task_id
-        self.busy = True
-        try:
+        with self.lock:
+            if run_id in self.runs or len(self.runs) >= self.budget:
+                raise ValueError("duplicate or over-budget rollout")
+            rd = Path(self.adapter.root) / "executions" / run_id
+            if rd.exists():
+                raise ValueError("existing rollout is not safe to overwrite")
+            self.runs[run_id] = task_id
             return self.adapter.execute(task_id, harness_dir, run_id, **kwargs)
-        finally:
-            self.busy = False
 
     def delivered(self, run_dir):
         # The upstream selector sees actual verified delivery, not merely file existence.
         run_dir = Path(run_dir)
-        key = run_dir.relative_to(Path(self.adapter.root) / "executions").as_posix()
         try:
-            return verify_run(run_dir, self.runs[key], self.verifier, self.verifier_sha)["pass"]
+            key = run_dir.relative_to(Path(self.adapter.root) / "executions").as_posix()
+            return self.verify(run_dir, self.runs[key])["pass"]
         except (OSError, KeyError, ValueError):
             return False
+
+    def verify(self, run_dir, task):
+        result = verify_run(run_dir, task, self.verifier, self.verifier_sha)
+        # A failed effect is already rejected. A successful effect must also have
+        # a recomputed passing Taskgate verdict and recorded doctrine reads.
+        if result["pass"]:
+            result["gate"] = verify_gate(run_dir, self.pins, self.adapter.gate_checks)
+            result["pass"] = result["gate"]["pass"]
+        return result
+
+
+def verify_gate(run_dir: Path, pins: Mapping[Path, str], checks: Mapping[str, str]) -> dict:
+    """Re-evaluate the existing Taskgate, rather than accepting a worker's receipt."""
+    rd = Path(run_dir).resolve()
+    script = Path(__file__).resolve().parents[1] / "taskgate" / "taskgate.py"
+    try:
+        check_doctrine(pins)
+        policy = json.loads((rd / "gate" / "policy.json").read_text(encoding="utf-8"))
+        expected = {str(Path(p).resolve()): h.lower() for p, h in pins.items()}
+        recorded = {str(Path(d["path"]).resolve()): d["sha256"] for d in policy["doctrine"]}
+        if recorded != expected or policy["checks"] != dict(checks):
+            raise ValueError("gate policy differs from owner pins")
+        specs = list((rd / "gate-state").glob("*/spec.json"))
+        if len(specs) != 1:
+            raise ValueError("exactly one task specification required")
+        spec = json.loads(specs[0].read_text(encoding="utf-8"))
+        reads = json.loads((specs[0].parent / "reads.json").read_text(encoding="utf-8"))
+        if not all(reads.get(h) is True for h in expected.values()):
+            raise ValueError("missing doctrine read evidence")
+        if spec["status"] != "passed" or Path(spec["cwd"]).resolve() != rd / "work":
+            raise ValueError("wrong or unpassed spec")
+        if spec["policy_sha256"] != policy["policy_sha256"]:
+            raise ValueError("spec policy mismatch")
+        env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG") if k in os.environ}
+        env.update(FREEHAND_HOME=str(rd / "home"), TASKGATE_HOME=str(rd / "gate"),
+                   TASKGATE_STATE=str(rd / "gate-state"), FREEHAND_SESSION=spec["session"])
+        before = fingerprint(rd / "work")
+        for command in ("doctor", "done"):
+            p = subprocess.run([sys.executable, str(script), command], env=env, cwd=rd / "work",
+                               timeout=120, capture_output=True, text=True)
+            if p.returncode:
+                return {"pass": False, "reason": command, "output": (p.stdout + p.stderr)[-4000:]}
+        if fingerprint(rd / "work") != before:
+            raise ValueError("gate checks mutated artifact")
+        return {"pass": True, "output": p.stdout[-4000:]}
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+        return {"pass": False, "reason": str(exc)}
+
+
+class ScopedProposer:
+    """Coarse editor-session safeguard; not token or spend metering."""
+    def __init__(self, proposer, budget=5):
+        self.proposer, self.budget, self.count = proposer, budget, 0
+        self.lock = threading.Lock()
+
+    def __getattr__(self, name):
+        return getattr(self.proposer, name)
+
+    def call(self, *args, **kwargs):
+        with self.lock:
+            if self.count >= self.budget:
+                raise RuntimeError("editor session budget exhausted")
+            self.count += 1
+            kwargs["max_attempts"] = 1
+            return self.proposer.call(*args, **kwargs)
 
 
 def run_round(adapter, proposer, *, training_id: str, task_ids: list[str],
@@ -233,15 +297,23 @@ def run_round(adapter, proposer, *, training_id: str, task_ids: list[str],
     (root / "ROUND_STARTED").open("x").close()
     baseline = Path(adapter.base_harness())
     base_hash = fingerprint(baseline)
-    read_tree = lambda p: tree.read_tree(adapter.substrate.surface(), p)
+    surface = adapter.substrate.surface()
+    def read_tree(p):
+        fingerprint(Path(p))  # reject links before materialisation
+        rejected = []
+        result = tree.read_tree(surface, p, rejected=rejected)
+        if rejected:
+            raise ValueError("off-surface files: " + ", ".join(rejected))
+        return result
     guarded = ScopedAdapter(adapter, read_tree(baseline), editable, pins, verifier, verifier_sha,
                             read_tree, budget=8)
     # Keep H²'s real reflection mechanism, but quarantine every unverified lesson.
     quarantine = library.Library(root=root / "unverified-library", domain=adapter.domain,
                                  surface=adapter.substrate.surface())
-    res = run_task(training_id, 1, adapter=guarded, prop=proposer,
+    bounded_proposer = ScopedProposer(proposer)
+    res = run_task(training_id, 1, adapter=guarded, prop=bounded_proposer,
                    runs_root=adapter.spec.runs_root, modes=("agg",), tag=round_id,
-                   selector_prop=proposer, library=quarantine)
+                   selector_prop=bounded_proposer, library=quarantine)
     if fingerprint(baseline) != base_hash:
         raise ValueError("baseline changed during self-edit")
     sel = res.selections.get("agg", {})
@@ -250,13 +322,19 @@ def run_round(adapter, proposer, *, training_id: str, task_ids: list[str],
     label = sel["chosen_label"]
     if not re.fullmatch(r"[A-Za-z0-9_-]+", label):
         raise ValueError("unsafe selected label")
-    selected = verify_run(Path(sel["chosen_run_dir"]), training_id, verifier, verifier_sha)
+    selected = guarded.verify(Path(sel["chosen_run_dir"]), training_id)
     if not selected["pass"]:
         raise ValueError("selected training result failed independent verification")
     ns = Namespace(adapter.spec.name, adapter.substrate.name, "agg", 1, None, round_id)
     candidate = ns.task_dir(adapter.spec.runs_root, training_id) / "harnesses" / label
-    guarded.validate_tree(read_tree(candidate))
-    report = qualify_holdouts(guarded, baseline, candidate, task_ids=task_ids,
+    selected_tree = read_tree(candidate)
+    guarded.validate_tree(selected_tree)
+    # H² may materialise standard README stubs; compare clean editable surfaces.
+    clean = root / "comparison"
+    tree.write_tree(surface, read_tree(baseline), clean / "baseline", stubs=False)
+    tree.write_tree(surface, selected_tree, clean / "candidate", stubs=False)
+    candidate = clean / "candidate"
+    report = qualify_holdouts(guarded, clean / "baseline", candidate, task_ids=task_ids,
                               training_id=training_id, editable=editable, pins=pins, verifier=verifier,
                               verifier_sha=verifier_sha, evidence=evidence, round_id=round_id)
     if report["status"] == "QUALIFIED_CANDIDATE":
