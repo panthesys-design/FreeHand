@@ -1,0 +1,12 @@
+---
+name: freehand-relay
+description: Execute approved Brainworks Freehand recipes through the active ChatGPT conversation. Use for explicit Freehand relay requests, bounded test execution, and reporting real receipts.
+---
+# Brainworks Freehand Relay 0.1.0
+The current conversation is the decision source. The actual Freehand Python runtime runs on the selected authorized workstation. Do not claim an autonomous inference endpoint, token meter, OS sandbox, or arbitrary shell support. Never use a different model silently.
+
+Use the connected Freehand MCP tools when available. The tools are list_recipes, start_session, read_pending_request, submit_decision, session_status, cancel_session, get_receipt. List available recipes, select the owner-authorized target and recipe, start one session, inspect the latest pending request and prior real tool outputs, submit a permitted command ID or final text, repeat while actively engaged, and read the terminal receipt. Use the receipt, not the final message, as evidence of completion. Never resubmit a stale request or start a duplicate session. If a request times out, report the timeout; do not claim a pass. If no recipe matches, stop and request an owner-approved bounded recipe; do not create arbitrary shell access.
+
+On desktop the bundled stdio MCP launches the local installed backend at the user's home directory. It is local to the computer running the desktop client. For remote device selection in an ordinary Chat conversation, use the existing authorized Remote Desktop Commander connector if it is available and the user explicitly directs the target: Desktop91, SophiaStation or LAPTOP-UI5IP6GQ. Use list_devices to resolve the actual device. The backend lives at $HOME/Brainworks-Freehand-Relay-Plugin on each. The loopback MCP HTTP server may be launched with .venv/Scripts/python.exe -B server.py --http if not running. Its client.py accepts a tool name and JSON input on stdin; use the client, never read or disclose its bearer token. Poll only during active work and report actual errors. This is an authorized connector-mediated route, not a registered cloud MCP server. Do not claim direct plugin installation or use unavailable tools.
+
+Use locally approved recipes only. No spending, public exposure, credential access, production writes, or publishing. The runtime-compatibility recipe checks the pinned upstream runtime and prompt in a new workspace. Desktop91 also has cluck-neutral-verify. A passed compatibility test is not proof of a moving sprite or unrestricted task support.
