@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from typing import Mapping
@@ -44,6 +45,15 @@ def check_doctrine(pins: Mapping[Path, str]) -> None:
             raise ValueError(f"doctrine hash mismatch: {p}")
 
 
+def validate_edit(base: Mapping[str, str], proposed: Mapping[str, str], editable: set[str]) -> list[str]:
+    changed = sorted(k for k in base.keys() | proposed.keys() if base.get(k) != proposed.get(k))
+    if not set(changed) <= editable:
+        raise ValueError("unauthorized edit: " + ", ".join(changed))
+    if any(k.startswith(("plugin/", "sub_agents/")) or k in {"guardrails.md", "systemprompt.md"} for k in changed):
+        raise ValueError("protected harness authority changed")
+    return changed
+
+
 def candidate_changes(baseline: Path, candidate: Path, editable: set[str]) -> list[str]:
     """Exact owner-selected paths only; no new scripts, hooks or protected edits by default."""
     fingerprint(baseline)
@@ -51,11 +61,9 @@ def candidate_changes(baseline: Path, candidate: Path, editable: set[str]) -> li
     def files(root):
         return {p.relative_to(root).as_posix(): digest(p) for p in root.rglob("*") if p.is_file()}
     a, b = files(baseline), files(candidate)
-    changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
-    if not changed or not set(changed) <= editable:
-        raise ValueError("empty candidate or unauthorized edit: " + ", ".join(changed))
-    if any(k.startswith(("plugin/", "sub_agents/")) or k in {"guardrails.md", "systemprompt.md"} for k in changed):
-        raise ValueError("protected harness authority changed")
+    changed = validate_edit(a, b, editable)
+    if not changed:
+        raise ValueError("empty candidate")
     return changed
 
 
@@ -127,7 +135,10 @@ def qualify_holdouts(adapter, baseline: Path, candidate: Path, *, task_ids: list
         with evidence.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(row, sort_keys=True) + "\n")
     check_doctrine(pins)
-    improved = any(not row["baseline"]["pass"] and row["candidate"]["pass"] for row in rows)
+    # Only a measured failure (exit 1), not a crash/timeout/infrastructure failure,
+    # counts as a baseline defect. A verifier must reserve 2+ for infrastructure errors.
+    comparable = all(row["baseline"].get("exit") in (0, 1) for row in rows)
+    improved = comparable and any(row["baseline"].get("exit") == 1 and row["candidate"]["pass"] for row in rows)
     all_pass = all(row["candidate"]["pass"] for row in rows)
     report = {"status": "QUALIFIED_CANDIDATE" if improved and all_pass else "REJECTED",
               "round": round_id, "trees": hashes, "changes": changed, "holdouts": rows,
@@ -137,6 +148,55 @@ def qualify_holdouts(adapter, baseline: Path, candidate: Path, *, task_ids: list
     return report
 
 
+class ScopedAdapter:
+    """Wrap the existing FreehandAdapter for one round; H² still owns proposals.
+
+    Do not allow a candidate edit to run merely because it was selected by an editor.
+    This is scope checking, not protection against arbitrary same-user OS writes.
+    """
+    def __init__(self, adapter, base, editable, pins, verifier, verifier_sha, read_tree, budget=6):
+        self.adapter, self.base, self.editable = adapter, dict(base), set(editable)
+        self.pins, self.verifier, self.verifier_sha = pins, verifier, verifier_sha
+        self.read_tree = read_tree
+        self.budget = budget
+        self.runs = {}
+        self.busy = False
+
+    def __getattr__(self, name):
+        # Do not expose a batch execution route that bypasses the guard.
+        if name == "execute_many":
+            raise AttributeError(name)
+        return getattr(self.adapter, name)
+
+    def validate_tree(self, proposed):
+        self.adapter.validate_tree(proposed)
+        validate_edit(self.base, proposed, self.editable)
+
+    def execute(self, task_id, harness_dir, run_id, **kwargs):
+        check_doctrine(self.pins)
+        self.validate_tree(self.read_tree(harness_dir or self.adapter.base_harness()))
+        if self.busy or run_id in self.runs or len(self.runs) >= self.budget:
+            raise ValueError("duplicate, concurrent, or over-budget rollout")
+        rd = Path(self.adapter.root) / "executions" / run_id
+        if rd.exists():
+            raise ValueError("existing rollout is not safe to overwrite")
+        self.runs[run_id] = task_id
+        self.busy = True
+        try:
+            return self.adapter.execute(task_id, harness_dir, run_id, **kwargs)
+        finally:
+            self.busy = False
+
+    def delivered(self, run_dir):
+        # The upstream selector sees actual verified delivery, not merely file existence.
+        run_dir = Path(run_dir)
+        key = run_dir.relative_to(Path(self.adapter.root) / "executions").as_posix()
+        try:
+            return verify_run(run_dir, self.runs[key], self.verifier, self.verifier_sha)["pass"]
+        except (OSError, KeyError, ValueError):
+            return False
+
+
 def run_round(adapter, proposer, *, training_id: str, task_ids: list[str],
               editable: set[str], pins: Mapping[Path, str], verifier: Path,
               verifier_sha: str, evidence: Path, round_id: str) -> dict:
@@ -144,10 +204,12 @@ def run_round(adapter, proposer, *, training_id: str, task_ids: list[str],
 
     Caller constructs the isolated FreehandAdapter with mandatory Taskgate checks,
     exact doctrine paths and no shared home. Only POSIX runtime is supported.
-    No library passed to run_task: unverified lessons cannot enter a retained library.
-    The qualified tree/receipt are candidates for owner-controlled future adoption.
+    The editor's experience library is quarantined inside the fresh lab.
+    A successful holdout comparison retains the exact tree and evidence in a
+    separate qualified-candidate directory, never a canonical or live library.
     """
     from harness2.core.schedule import Namespace, run_task
+    from harness2.core import tree, library
     if os.name != "posix" or adapter.home is not None:
         raise ValueError("requires isolated POSIX Freehand homes")
     if not adapter.gate_checks or {Path(p).resolve() for p in adapter.doctrine} != {Path(p).resolve() for p in pins}:
@@ -155,17 +217,33 @@ def run_round(adapter, proposer, *, training_id: str, task_ids: list[str],
     if not re.fullmatch(r"[A-Za-z0-9_-]+", training_id) or not re.fullmatch(r"[A-Za-z0-9_-]+", round_id):
         raise ValueError("unsafe identifiers")
     check_doctrine(pins)
+    if digest(Path(verifier)) != verifier_sha.lower():
+        raise ValueError("untrusted verifier")
     if not 1 <= len(task_ids) <= 2 or training_id in task_ids or len(set(task_ids)) != len(task_ids):
         raise ValueError("separate one or two holdouts required")
     if not set(task_ids + [training_id]) <= set(adapter.tasks()):
         raise ValueError("unknown task")
-    root = Path(adapter.root)
-    # One fresh lab per round. Do not use an existing run/library directory.
-    if root.joinpath("executions").exists() or root.joinpath("runs").exists():
-        raise ValueError("fresh adapter root required")
-    res = run_task(training_id, 1, adapter=adapter, prop=proposer,
+    root = Path(adapter.root).resolve()
+    if any(Path(p).resolve().is_relative_to(root) for p in [*pins, verifier]):
+        raise ValueError("owner doctrine and verifier must be outside the lab")
+    if evidence.exists() or root.joinpath("executions").exists() or root.joinpath("runs").exists():
+        raise ValueError("fresh adapter root and evidence required")
+    # Reserve this isolated round before any inference. A killed run must be reconciled,
+    # never silently deleted/restarted.
+    (root / "ROUND_STARTED").open("x").close()
+    baseline = Path(adapter.base_harness())
+    base_hash = fingerprint(baseline)
+    read_tree = lambda p: tree.read_tree(adapter.substrate.surface(), p)
+    guarded = ScopedAdapter(adapter, read_tree(baseline), editable, pins, verifier, verifier_sha,
+                            read_tree, budget=8)
+    # Keep H²'s real reflection mechanism, but quarantine every unverified lesson.
+    quarantine = library.Library(root=root / "unverified-library", domain=adapter.domain,
+                                 surface=adapter.substrate.surface())
+    res = run_task(training_id, 1, adapter=guarded, prop=proposer,
                    runs_root=adapter.spec.runs_root, modes=("agg",), tag=round_id,
-                   selector_prop=proposer)
+                   selector_prop=proposer, library=quarantine)
+    if fingerprint(baseline) != base_hash:
+        raise ValueError("baseline changed during self-edit")
     sel = res.selections.get("agg", {})
     if not sel.get("ok") or not sel.get("chosen_label") or not sel.get("chosen_run_dir"):
         raise ValueError("Harness² did not select a candidate")
@@ -177,6 +255,22 @@ def run_round(adapter, proposer, *, training_id: str, task_ids: list[str],
         raise ValueError("selected training result failed independent verification")
     ns = Namespace(adapter.spec.name, adapter.substrate.name, "agg", 1, None, round_id)
     candidate = ns.task_dir(adapter.spec.runs_root, training_id) / "harnesses" / label
-    return qualify_holdouts(adapter, adapter.base_harness(), candidate, task_ids=task_ids,
-                            training_id=training_id, editable=editable, pins=pins, verifier=verifier,
-                            verifier_sha=verifier_sha, evidence=evidence, round_id=round_id)
+    guarded.validate_tree(read_tree(candidate))
+    report = qualify_holdouts(guarded, baseline, candidate, task_ids=task_ids,
+                              training_id=training_id, editable=editable, pins=pins, verifier=verifier,
+                              verifier_sha=verifier_sha, evidence=evidence, round_id=round_id)
+    if report["status"] == "QUALIFIED_CANDIDATE":
+        retained = root / "qualified-candidate"
+        retained.mkdir()
+        shutil.copytree(candidate, retained / "harness")
+        if fingerprint(retained / "harness") != report["trees"]["candidate"]:
+            raise ValueError("retained tree hash mismatch")
+        # Raw model reflection remains in quarantine; only the tested tree and
+        # independently measured effects enter this candidate record.
+        (retained / "qualification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        if json.loads((retained / "qualification.json").read_text(encoding="utf-8")) != report:
+            raise ValueError("retained receipt readback mismatch")
+        report["retained_candidate"] = str(retained)
+        with evidence.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(report, sort_keys=True) + "\n")
+    return report
