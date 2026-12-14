@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "brainworks-freehand-relay",
+  "version": "0.1.0",
+  "description": "Run approved Brainworks tasks through the actual Freehand runtime with the active ChatGPT conversation supplying model decisions.",
+  "author": {
+    "name": "Bailey's Brainworks"
+  }
+}
