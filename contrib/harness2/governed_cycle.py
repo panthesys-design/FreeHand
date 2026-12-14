@@ -1,0 +1,182 @@
+"""Owner-side qualification of a Harness² self-edit. Not an OS sandbox or a production installer.
+
+The existing Harness² editor generates a candidate. This module keeps its learning
+library in a disposable round and only qualifies the resulting tree after a
+separate, owner-defined holdout exercise. No canonical or live config is edited.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Mapping
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fingerprint(root: Path) -> str:
+    root = Path(root)
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError("missing or linked tree")
+    entries = {}
+    for p in sorted(root.rglob("*")):
+        if p.is_symlink():
+            raise ValueError("symlink in tree")
+        if p.is_file():
+            entries[p.relative_to(root).as_posix()] = digest(p)
+        elif not p.is_dir():
+            raise ValueError("unsupported tree entry")
+    return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
+
+
+def check_doctrine(pins: Mapping[Path, str]) -> None:
+    if len(pins) < 2:
+        raise ValueError("pin PE and Code Aid, plus applicable specialist")
+    for p, expected in pins.items():
+        p = Path(p)
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", expected) or digest(p) != expected.lower():
+            raise ValueError(f"doctrine hash mismatch: {p}")
+
+
+def candidate_changes(baseline: Path, candidate: Path, editable: set[str]) -> list[str]:
+    """Exact owner-selected paths only; no new scripts, hooks or protected edits by default."""
+    fingerprint(baseline)
+    fingerprint(candidate)
+    def files(root):
+        return {p.relative_to(root).as_posix(): digest(p) for p in root.rglob("*") if p.is_file()}
+    a, b = files(baseline), files(candidate)
+    changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+    if not changed or not set(changed) <= editable:
+        raise ValueError("empty candidate or unauthorized edit: " + ", ".join(changed))
+    if any(k.startswith(("plugin/", "sub_agents/")) or k in {"guardrails.md", "systemprompt.md"} for k in changed):
+        raise ValueError("protected harness authority changed")
+    return changed
+
+
+def verify_run(run_dir: Path, task_id: str, verifier: Path, verifier_sha: str, timeout: int = 60) -> dict:
+    """Run the pinned owner verifier, never a model-supplied command or PASS receipt.
+
+    The verifier receives task id and the actual work directory. It returns exit 0
+    only if the requested effect is observed. It must live outside the rollout.
+    """
+    run_dir, verifier = Path(run_dir).resolve(), Path(verifier).resolve()
+    if verifier.is_relative_to(run_dir) or digest(verifier) != verifier_sha.lower():
+        raise ValueError("untrusted verifier")
+    work = run_dir / "work"
+    before = fingerprint(work)
+    events = [json.loads(x) for x in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    terminal = [x for x in events if x.get("type") == "result"]
+    if (run_dir / "exit").read_text().strip() != "0" or not terminal or terminal[-1].get("status") != "done":
+        return {"pass": False, "reason": "runtime_not_done", "work_sha256": before}
+    # No credentials passed into the verifier. The owner supplies a trusted script;
+    # this does not isolate the worker from the OS and is not a sandbox.
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG") if k in os.environ}
+    try:
+        proc = subprocess.run([sys.executable, "-I", str(verifier), task_id, str(work)],
+                              cwd=verifier.parent, env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"pass": False, "reason": "verifier_timeout", "work_sha256": before}
+    if before != fingerprint(work) or digest(verifier) != verifier_sha.lower():
+        raise ValueError("artifact or verifier changed during verification")
+    return {"pass": proc.returncode == 0, "exit": proc.returncode, "work_sha256": before,
+            "verifier_sha256": verifier_sha.lower(), "stdout": proc.stdout[-4000:], "stderr": proc.stderr[-4000:]}
+
+
+def qualify_holdouts(adapter, baseline: Path, candidate: Path, *, task_ids: list[str],
+                     training_id: str, editable: set[str], pins: Mapping[Path, str],
+                     verifier: Path, verifier_sha: str, evidence: Path, round_id: str) -> dict:
+    """Run both trees against the same unseen tasks. Preserve each run and decision.
+
+    Requires isolated adapter roots and owner control of the verifier. At most two
+    holdouts (four sequential rollouts) in this pilot. No automatic deployment.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", round_id):
+        raise ValueError("unsafe round id")
+    if not 1 <= len(task_ids) <= 2 or len(set(task_ids)) != len(task_ids) or training_id in task_ids:
+        raise ValueError("one or two distinct holdouts, separate from training")
+    if any(not re.fullmatch(r"[A-Za-z0-9_-]+", t) for t in task_ids):
+        raise ValueError("unsafe task id")
+    check_doctrine(pins)
+    changed = candidate_changes(baseline, candidate, editable)
+    hashes = {"baseline": fingerprint(baseline), "candidate": fingerprint(candidate)}
+    evidence = Path(evidence)
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    # Exclusive creation prevents duplicate or resumed runs from silently reusing evidence.
+    with evidence.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps({"status": "STARTED", "round": round_id, "trees": hashes}) + "\n")
+    rows = []
+    for i, task in enumerate(task_ids):
+        row = {"task": task}
+        for label, root in (("baseline", baseline), ("candidate", candidate)):
+            check_doctrine(pins)
+            if fingerprint(root) != hashes[label]:
+                raise ValueError("tree changed since admission")
+            rd = adapter.execute(task, root, f"{round_id}-{i}-{label}")
+            row[label] = verify_run(rd, task, verifier, verifier_sha)
+            row[label]["run_dir"] = str(rd)
+            if fingerprint(root) != hashes[label]:
+                raise ValueError("tree modified by rollout")
+        rows.append(row)
+        with evidence.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(row, sort_keys=True) + "\n")
+    check_doctrine(pins)
+    improved = any(not row["baseline"]["pass"] and row["candidate"]["pass"] for row in rows)
+    all_pass = all(row["candidate"]["pass"] for row in rows)
+    report = {"status": "QUALIFIED_CANDIDATE" if improved and all_pass else "REJECTED",
+              "round": round_id, "trees": hashes, "changes": changed, "holdouts": rows,
+              "promoted": False}
+    with evidence.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(report, sort_keys=True) + "\n")
+    return report
+
+
+def run_round(adapter, proposer, *, training_id: str, task_ids: list[str],
+              editable: set[str], pins: Mapping[Path, str], verifier: Path,
+              verifier_sha: str, evidence: Path, round_id: str) -> dict:
+    """Existing Harness² self-editor -> candidate tree -> independent qualification.
+
+    Caller constructs the isolated FreehandAdapter with mandatory Taskgate checks,
+    exact doctrine paths and no shared home. Only POSIX runtime is supported.
+    No library passed to run_task: unverified lessons cannot enter a retained library.
+    The qualified tree/receipt are candidates for owner-controlled future adoption.
+    """
+    from harness2.core.schedule import Namespace, run_task
+    if os.name != "posix" or adapter.home is not None:
+        raise ValueError("requires isolated POSIX Freehand homes")
+    if not adapter.gate_checks or {Path(p).resolve() for p in adapter.doctrine} != {Path(p).resolve() for p in pins}:
+        raise ValueError("Taskgate and exact doctrine pins required")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", training_id) or not re.fullmatch(r"[A-Za-z0-9_-]+", round_id):
+        raise ValueError("unsafe identifiers")
+    check_doctrine(pins)
+    if not 1 <= len(task_ids) <= 2 or training_id in task_ids or len(set(task_ids)) != len(task_ids):
+        raise ValueError("separate one or two holdouts required")
+    if not set(task_ids + [training_id]) <= set(adapter.tasks()):
+        raise ValueError("unknown task")
+    root = Path(adapter.root)
+    # One fresh lab per round. Do not use an existing run/library directory.
+    if root.joinpath("executions").exists() or root.joinpath("runs").exists():
+        raise ValueError("fresh adapter root required")
+    res = run_task(training_id, 1, adapter=adapter, prop=proposer,
+                   runs_root=adapter.spec.runs_root, modes=("agg",), tag=round_id,
+                   selector_prop=proposer)
+    sel = res.selections.get("agg", {})
+    if not sel.get("ok") or not sel.get("chosen_label") or not sel.get("chosen_run_dir"):
+        raise ValueError("Harness² did not select a candidate")
+    label = sel["chosen_label"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", label):
+        raise ValueError("unsafe selected label")
+    selected = verify_run(Path(sel["chosen_run_dir"]), training_id, verifier, verifier_sha)
+    if not selected["pass"]:
+        raise ValueError("selected training result failed independent verification")
+    ns = Namespace(adapter.spec.name, adapter.substrate.name, "agg", 1, None, round_id)
+    candidate = ns.task_dir(adapter.spec.runs_root, training_id) / "harnesses" / label
+    return qualify_holdouts(adapter, adapter.base_harness(), candidate, task_ids=task_ids,
+                            training_id=training_id, editable=editable, pins=pins, verifier=verifier,
+                            verifier_sha=verifier_sha, evidence=evidence, round_id=round_id)
