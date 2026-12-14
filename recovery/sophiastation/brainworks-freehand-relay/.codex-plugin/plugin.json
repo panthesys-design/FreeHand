@@ -1,0 +1,20 @@
+{
+  "name": "brainworks-freehand-relay",
+  "version": "0.1.0",
+  "description": "Run approved Brainworks tasks through the actual Freehand runtime with the active ChatGPT conversation supplying model decisions.",
+  "author": {
+    "name": "Bailey's Brainworks"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Brainworks Freehand Relay",
+    "shortDescription": "Run approved Freehand tasks from ChatGPT",
+    "developerName": "Bailey's Brainworks",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ]
+  }
+}
