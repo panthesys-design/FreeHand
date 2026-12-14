@@ -185,7 +185,7 @@ Verify: unit"""
         self.assertFalse(verify_gate(rd, self.pins, checks)["pass"])
         for pin in self.pins:
             run("hook", data=json.dumps({"event":"pre_bash","session":"test-h2",
-                                         "cwd":str(work),"command":'cat "' + str(pin).replace("\\\\","/") + '"'}))
+                                         "cwd":str(work),"command":'cat "' + pin.as_posix() + '"'}))
         self.assertTrue(verify_gate(rd, self.pins, checks)["pass"])
         (work / "answer.txt").write_text("incorrect")
         self.assertFalse(verify_gate(rd, self.pins, checks)["pass"])
