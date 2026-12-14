@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "brainworks_local_runner": {
+      "command": "C:/Program Files/nodejs/node.exe",
+      "cwd": "C:/Users/Sophia/Documents/Baileys Brainworks/Apps/brainworks-local-runner",
+      "args": [
+        "C:/Users/Sophia/Documents/Baileys Brainworks/Apps/brainworks-local-runner/src/index.mjs"
+      ],
+      "enabled": true,
+      "default_tools_approval_mode": "approve",
+      "startup_timeout_sec": 10,
+      "tool_timeout_sec": 120,
+      "env": {
+        "BRAINWORKS_LOCAL_POLICY": "C:/Users/Sophia/Documents/Baileys Brainworks/Apps/brainworks-local-runner/brainworks-chatgpt-policy.json"
+      }
+    }
+  }
+}

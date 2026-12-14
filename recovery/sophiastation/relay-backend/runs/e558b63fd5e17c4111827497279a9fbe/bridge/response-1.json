@@ -1,0 +1,5 @@
+{
+  "kind": "command",
+  "command_id": "verify",
+  "description": "Check actual pinned runtime and prompt hashes in fresh isolated workspace"
+}

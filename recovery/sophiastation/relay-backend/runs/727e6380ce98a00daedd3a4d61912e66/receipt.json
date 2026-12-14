@@ -1,0 +1,28 @@
+{
+  "status": "VERIFIED",
+  "runtime_exit": 0,
+  "source_unchanged": true,
+  "runtime": {
+    "status": "done",
+    "model_calls": 3,
+    "bash_calls": 2,
+    "finish_summary": "Verified the pinned Freehand runtime and prompt hashes with the approved verifier. The receipt reports verified=true."
+  },
+  "wall_seconds": 29.266,
+  "verification": {
+    "verified": true,
+    "scope": "pinned Freehand runtime and prompt hashes; actual current-chat MCP/runtime compatibility",
+    "files": {
+      "agent.py": "128ce322995704aec2119b51d6b4bc7e32399995bb35f0323557af6eade128f4",
+      "prompt.md": "ae0ae9106289b0dc58075609da92b3a833495cd8661663d1cb889e8c78f6d285"
+    }
+  },
+  "inference_metering": "unavailable in current-chat relay",
+  "recipe": "runtime-compatibility",
+  "artifacts": [
+    {
+      "name": "verification.json",
+      "sha256": "676a4926aac3592e11f928af0b27839e8e9798cf3c375a752f15097085226323"
+    }
+  ]
+}

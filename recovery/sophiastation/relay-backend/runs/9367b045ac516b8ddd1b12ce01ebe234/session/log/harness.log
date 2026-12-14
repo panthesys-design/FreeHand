@@ -1,0 +1,5 @@
+00:27:45 start: model=current-chat-relay effort=high api=http://127.0.0.1:49929/REDACTED/v1
+00:28:06 turn 1 | context 0 tokens | total in 0 (cached 0) out 0 | 0.4 min elapsed | 1 tool calls | 4 items
+00:28:16 turn 2 | context 0 tokens | total in 0 (cached 0) out 0 | 0.5 min elapsed | 1 tool calls | 7 items
+00:28:38 turn 3 | context 0 tokens | total in 0 (cached 0) out 0 | 0.9 min elapsed | 0 tool calls | 9 items
+00:28:38 finished: done after 3 turns, cost unknown

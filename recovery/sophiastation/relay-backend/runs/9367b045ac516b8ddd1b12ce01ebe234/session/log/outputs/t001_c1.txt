@@ -1,0 +1,2 @@
+$ python -B verify_runtime.py
+{"verified": true, "scope": "pinned Freehand runtime and prompt hashes; actual current-chat MCP/runtime compatibility", "files": {"agent.py": "128ce322995704aec2119b51d6b4bc7e32399995bb35f0323557af6eade128f4", "prompt.md": "ae0ae9106289b0dc58075609da92b3a833495cd8661663d1cb889e8c78f6d285"}}

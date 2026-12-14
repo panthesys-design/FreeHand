@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "version": "0.2.17",
+  "canonical_path": "C:\\Users\\Sophia\\.codex\\plugins\\brainworks-pe-chat\\skills\\pe-drive\\references\\PE_DRIVE_V0_2_17_CANONICAL.md",
+  "registry_path": "C:\\Users\\Sophia\\Documents\\Baileys Brainworks\\Architecture\\PE_RULE_REGISTRY_v0_2_17.json",
+  "canonical_sha256": "4641f9725e3ab05eb93d83731cecb33f8d0c6f3b5e3b7c045b552b2d7f53d4d8",
+  "top_level_rule_count": 29,
+  "legacy_rule_count": 51,
+  "promoted_from": "0.2.16",
+  "promotion_date": "2026-12-04",
+  "status": "CANONICAL"
+}

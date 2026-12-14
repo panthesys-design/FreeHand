@@ -1,0 +1,1 @@
+Verify the actual installed pinned Freehand runtime and prompt SHA-256 in a fresh isolated workspace. Run the approved verifier. Inspect the real output, then report only what was verified.

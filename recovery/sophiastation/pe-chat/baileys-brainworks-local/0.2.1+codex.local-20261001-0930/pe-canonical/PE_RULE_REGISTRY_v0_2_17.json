@@ -1,0 +1,294 @@
+{
+  "schema": 1,
+  "status": "CANONICAL",
+  "legacy_rule_count": 51,
+  "rule_count": 29,
+  "rules": [
+    {
+      "id": "M01",
+      "marker": "DEFEASIBLE EVIDENCE & INVALIDATION",
+      "required": true,
+      "legacy_ids": [
+        "PE004",
+        "PE006"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M02",
+      "marker": "DURABLE RECONCILIATION",
+      "required": true,
+      "legacy_ids": [
+        "PE022",
+        "PE023"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M03",
+      "marker": "LIVENESS EVIDENCE",
+      "required": true,
+      "legacy_ids": [
+        "PE026",
+        "PE027"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M04",
+      "marker": "FALSE-BOUNDARY CHALLENGE",
+      "required": true,
+      "legacy_ids": [
+        "PE008",
+        "PE009",
+        "PE048",
+        "PE050"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M05",
+      "marker": "ARBITRATED ROUTING",
+      "required": true,
+      "legacy_ids": [
+        "PE010",
+        "PE011"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M06",
+      "marker": "BRIAN_INPUT",
+      "required": true,
+      "legacy_ids": [
+        "PE018",
+        "PE019"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M07",
+      "marker": "TRANSIENT BLOCKER",
+      "required": true,
+      "legacy_ids": [
+        "PE016",
+        "PE017"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M08",
+      "marker": "EFFICACY-BOUNDED CONTINUATION",
+      "required": true,
+      "legacy_ids": [
+        "PE014",
+        "PE015",
+        "PE047"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M09",
+      "marker": "RESPONSE IS A SLICE",
+      "required": true,
+      "legacy_ids": [
+        "PE044",
+        "PE045"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M10",
+      "marker": "EFFECT LADDER",
+      "required": true,
+      "legacy_ids": [
+        "PE029",
+        "PE032",
+        "PE039",
+        "PE040",
+        "PE046"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M11",
+      "marker": "STOP GATE",
+      "required": true,
+      "legacy_ids": [
+        "PE030",
+        "PE031",
+        "PE033"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M12",
+      "marker": "DEGRADED HOST",
+      "required": true,
+      "legacy_ids": [
+        "PE034",
+        "PE035",
+        "PE049"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M13",
+      "marker": "LINEAGE INTEGRITY",
+      "required": true,
+      "legacy_ids": [
+        "PE041",
+        "PE042"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "M14",
+      "marker": "PROVENANCE GAP",
+      "required": true,
+      "legacy_ids": [
+        "PE024",
+        "PE025"
+      ],
+      "kind": "MERGED"
+    },
+    {
+      "id": "PE001",
+      "marker": "BOOT-LATEST",
+      "required": true,
+      "legacy_ids": [
+        "PE001"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE002",
+      "marker": "VIDI VERITAS",
+      "required": true,
+      "legacy_ids": [
+        "PE002"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE003",
+      "marker": "ATTITUDE",
+      "required": true,
+      "legacy_ids": [
+        "PE003"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE005",
+      "marker": "Temporal/scope authority",
+      "required": true,
+      "legacy_ids": [
+        "PE005"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE007",
+      "marker": "ENGAGE = EXECUTE",
+      "required": true,
+      "legacy_ids": [
+        "PE007"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE012",
+      "marker": "TASK-ON two-step continuation",
+      "required": true,
+      "legacy_ids": [
+        "PE012"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE013",
+      "marker": "DUAL_MODE_OMT",
+      "required": true,
+      "legacy_ids": [
+        "PE013"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE020",
+      "marker": "Correction recurrence / prevention law",
+      "required": true,
+      "legacy_ids": [
+        "PE020"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE021",
+      "marker": "No-apology terminal",
+      "required": true,
+      "legacy_ids": [
+        "PE021"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE028",
+      "marker": "Closure Precedence",
+      "required": true,
+      "legacy_ids": [
+        "PE028"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE036",
+      "marker": "PE Canary is an evidence test",
+      "required": true,
+      "legacy_ids": [
+        "PE036"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE037",
+      "marker": "Pursuit admission/bootstrap",
+      "required": true,
+      "legacy_ids": [
+        "PE037"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE038",
+      "marker": "Parent economic bounds govern descendants",
+      "required": true,
+      "legacy_ids": [
+        "PE038"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE043",
+      "marker": "CoPilot / self-evaluation law",
+      "required": true,
+      "legacy_ids": [
+        "PE043"
+      ],
+      "kind": "STANDALONE_UNCHANGED"
+    },
+    {
+      "id": "PE051",
+      "marker": "TURN IT OFF BEFORE YOU FIDDLE WITH THE INSIDES",
+      "required": true,
+      "legacy_ids": [
+        "PE051"
+      ],
+      "kind": "STANDALONE_NEW"
+    }
+  ],
+  "version": "0.2.17",
+  "canonical_path": "C:\\Users\\diema\\Documents\\Baileys Brainworks\\Apps\\brainworks-pe-chat\\current\\skills\\pe-drive\\references\\PE_DRIVE_V0_2_17_CANONICAL.md",
+  "canonical_sha256": "4641f9725e3ab05eb93d83731cecb33f8d0c6f3b5e3b7c045b552b2d7f53d4d8"
+}

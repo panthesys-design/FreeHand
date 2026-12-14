@@ -1,0 +1,12 @@
+﻿{
+    "version":  "0.1.0",
+    "device":  "SOPHIASTATION",
+    "runtime_compatibility":  "VERIFIED",
+    "runtime_exit":  0,
+    "source_unchanged":  true,
+    "session":  "e558b63fd5e17c4111827497279a9fbe",
+    "stdio_manifest_launch":  "PASS",
+    "chatgpt_installation":  "NOT_VERIFIED",
+    "marketplace_entry":  "AVAILABLE",
+    "public_exposure":  false
+}

@@ -1,0 +1,5 @@
+{
+  "kind": "command",
+  "command_id": "verify",
+  "description": "Run the recipe's approved pinned-runtime verifier."
+}

@@ -1,0 +1,20 @@
+{
+  "name": "brainworks-pe-chat",
+  "version": "0.2.1+codex.local-20261001-0930",
+  "description": "Bailey's Brainworks PE Drive current-canonical host adapter with verified state, continuation, failure recovery, and lifecycle enforcement on supported local surfaces.",
+  "author": {
+    "name": "Bailey's Brainworks"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Brainworks PE Chat",
+    "shortDescription": "PE Drive control and continuation for substantive Codex work.",
+    "longDescription": "Applies the current PE selected by Architecture/PE_CURRENT.json, with Sentinel/Hub durable ownership and a mechanical turn-local stop gate on supported plugin hosts.",
+    "developerName": "Bailey's Brainworks",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": "Use PE Drive to govern this work through verified completion."
+  },
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json"
+}

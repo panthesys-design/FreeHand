@@ -1,0 +1,23 @@
+{
+  "interface": {
+    "displayName": "Brainworks Freehand Relay",
+    "shortDescription": "Freehand workstation relay",
+    "longDescription": "Approved workstation recipes with dedicated loopback HTTP port 18769 via authorized Desktop Commander; existing native stdio remains separate. Verify actual receipts.",
+    "developerName": "Bailey's Brainworks",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": "Run the Freehand runtime compatibility recipe on any eligible online workstation and show the actual receipt."
+  },
+  "name": "brainworks-freehand-relay",
+  "version": "0.1.3",
+  "description": "Run owner-approved Freehand recipes on Brainworks workstations, with the current conversation supplying model decisions.",
+  "author": {
+    "name": "Bailey's Brainworks"
+  },
+  "keywords": [],
+  "skills": "./skills",
+  "mcpServers": "./.mcp.json"
+}
