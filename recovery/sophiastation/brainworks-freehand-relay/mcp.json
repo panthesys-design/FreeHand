@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "brainworks_freehand_relay": {
+      "type": "stdio",
+      "command": "py",
+      "args": [
+        "-3",
+        "${PLUGIN_ROOT}/launch.py"
+      ],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}
