@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "brainworks_freehand_relay": {
+      "command": "C:\\Users\\Sophia\\Brainworks-Freehand-Relay-Plugin\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-B",
+        "C:\\Users\\Sophia\\Brainworks-Freehand-Relay-Plugin\\server.py"
+      ],
+      "cwd": "C:\\Users\\Sophia\\Brainworks-Freehand-Relay-Plugin"
+    }
+  }
+}
