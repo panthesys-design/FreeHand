@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "author": {
+    "email": "<REDACTED_EMAIL>",
+    "name": "Brian Bailey"
+  },
+  "description": "Apply Brainworks PE Drive advisory controls to mobile or web Chat, retrieving live canonical rules and durable state when available.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "capabilities": [],
+        "category": "Productivity",
+        "defaultPrompt": "PE Canary: verify the current canonical pointer and actual binding and hook state without mutations.",
+        "developerName": "Brian Bailey",
+        "displayName": "Brainworks PE Chat Mobile",
+        "longDescription": "Mobile Chat workflow adapter for PE Drive. Reads the current canonical pointer through an authorized workstation connection when available. Does not install desktop enforcement hooks or create a new governor.",
+        "shortDescription": "PE execution discipline"
+      }
+    }
+  },
+  "name": "brainworks-pe-mobile",
+  "version": "0.1.0"
+}

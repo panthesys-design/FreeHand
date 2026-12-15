@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "brainworks-freehand-mobile",
+  "version": "0.1.2",
+  "description": "Run approved Freehand recipes on Brainworks workstations from a mobile or web Chat using an existing authorized remote connection.",
+  "author": {
+    "name": "Bailey's Brainworks"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Brainworks Freehand Mobile",
+        "shortDescription": "Remote Freehand relay",
+        "longDescription": "Approved workstation recipes with dedicated loopback HTTP port 18769 via authorized Desktop Commander; existing native stdio remains separate. Verify actual receipts.",
+        "developerName": "Bailey's Brainworks",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "Run the Freehand runtime compatibility recipe on any eligible online workstation and show the actual receipt."
+      }
+    }
+  }
+}
