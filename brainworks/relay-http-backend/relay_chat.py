@@ -24,6 +24,7 @@ Then `recipes`. Then `start <recipe_id> <PE_ACK>`.
 Loop: `pending <session_id>` (or `wait <session_id> [seconds]` to poll until it changes), then `cmd <session_id> <request_id> <command_id>` or
 `final <session_id> <request_id> <text...>`, always with the real request id from `pending`.
 Finish with `receipt <session_id>` and report only what the receipt shows.
+For a work recipe use write last <request_id> <file_id> --file <path> for an editable file.
 Only approved command ids exist - there is no shell route.
 A session id can be written `last` (the newest session). `last` alone shows it and its status.
 `selfcheck` tests the PE gate without running a recipe. If an output is lost, re-read
@@ -76,10 +77,17 @@ def ensure_server():
 
 def call_tool(tool, args=None):
     ensure_server()
-    argv = [relay_python(), "-B", str(BASE / "client.py"), tool, json.dumps(args or {})]
+    argv = [relay_python(), "-B", str(BASE / "client.py"), tool]
+    # File bodies can exceed Windows command line limits. client.py also accepts JSON on stdin.
+    payload = json.dumps(args or {})
+    if (args or {}).get("kind") == "write":
+        transport = {"input": payload}
+    else:
+        argv.append(payload)
+        transport = {"stdin": subprocess.DEVNULL}
     env = dict(os.environ, PYTHONUTF8="1")
     proc = subprocess.run(argv, cwd=str(BASE), env=env, capture_output=True,
-                          stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", **transport)
     lines = [ln for ln in (proc.stdout or "").splitlines() if ln.strip()]
     if proc.returncode != 0 or not lines:
         raise RelayError("client failed (exit %s): %s"
@@ -253,10 +261,10 @@ def stop_server():
 def run(argv):
     cmd, rest = (argv[0], argv[1:]) if argv else ("help", [])
     need = {"start": 2, "pending": 1, "cmd": 3, "final": 3, "status": 1,
-            "receipt": 1, "cancel": 1, "wait": 1}
+            "write": 5, "receipt": 1, "cancel": 1, "wait": 1}
     if cmd in need and len(rest) < need[cmd]:
         raise RelayError("usage error: `%s` needs %d argument(s); run `help`" % (cmd, need[cmd]))
-    if cmd in ("pending", "cmd", "final", "status", "receipt", "cancel", "wait"):
+    if cmd in ("pending", "cmd", "write", "final", "status", "receipt", "cancel", "wait"):
         rest = [sid_of(rest[0])] + rest[1:]
     if cmd == "pe":
         r = call_tool("pe_rules")
@@ -269,6 +277,14 @@ def run(argv):
         for rec in call_tool("list_recipes")["recipes"]:
             ids = [c["id"] if isinstance(c, dict) else str(c) for c in rec["commands"]]
             emit("%s\n  task: %s\n  commands: %s" % (rec["id"], rec["task"], ", ".join(ids)))
+            emit("  kind: " + rec.get("kind", "check"))
+            if rec.get("domain"):
+                emit("  domain: " + rec["domain"])
+            if rec.get("skill"):
+                skill = rec["skill"]
+                emit("  skill: %s (%s) sha256 %s" % (skill.get("name", ""), skill["file"], skill["sha256"]))
+            if rec.get("done_when"):
+                emit("  done_when: " + rec["done_when"])
     elif cmd == "start":
         r = call_tool("start_session", {"recipe_id": rest[0], "pe_ack": rest[1]})
         (BASE / LAST_SESSION_FILE).write_text(r["session_id"], encoding="utf-8")
@@ -286,6 +302,15 @@ def run(argv):
     elif cmd == "cmd":
         show(call_tool("submit_decision", {"session_id": rest[0], "request_id": int(rest[1]),
                                            "kind": "command", "command_id": rest[2]}))
+    elif cmd == "write":
+        if len(rest) != 5 or rest[3] != "--file":
+            raise RelayError("usage: write last <request_id> <file_id> --file <path>")
+        with Path(rest[4]).open(encoding="utf-8-sig") as source:
+            text = source.read(60001)
+        if not 1 <= len(text) <= 60000:
+            raise RelayError("write text must be 1..60000 characters")
+        show(call_tool("submit_decision", {"session_id": rest[0], "request_id": int(rest[1]),
+                                           "kind": "write", "file_id": rest[2], "text": text}))
     elif cmd == "final":
         show(call_tool("submit_decision", {"session_id": rest[0], "request_id": int(rest[1]),
                                            "kind": "final", "text": " ".join(rest[2:])}))
@@ -317,7 +342,7 @@ def main(argv=None):
     code = 0
     try:
         code = run(argv)
-    except (RelayError, ValueError) as exc:
+    except (RelayError, ValueError, OSError) as exc:
         emit("ERROR: %s" % exc)
         code = 1
     save_output(argv)

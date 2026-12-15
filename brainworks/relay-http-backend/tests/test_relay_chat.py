@@ -145,8 +145,12 @@ class Tests(Base):
         with mock.patch.object(relay_chat.os, "kill") as kill:
             code, _ = self.go("stop")
         self.assertEqual(code, 0)
-        kill.assert_called_once()
-        self.assertEqual(kill.call_args[0][0], 555)
+        if os.name == "nt":
+            kill.assert_not_called()
+            self.assertEqual([argv for argv, _ in self.runs], [["taskkill", "/PID", "555", "/T", "/F"]])
+        else:
+            kill.assert_called_once()
+            self.assertEqual(kill.call_args[0][0], 555)
         self.assertFalse((self.tmp / relay_chat.PID_FILE).exists())
 
     def test_stop_without_pid_file_signals_nothing(self):
@@ -154,6 +158,7 @@ class Tests(Base):
             code, _ = self.go("stop")
         self.assertEqual(code, 0)
         kill.assert_not_called()
+        self.assertEqual(self.runs, [])
 
     def test_no_args_prints_howto(self):
         code, out = self.go()

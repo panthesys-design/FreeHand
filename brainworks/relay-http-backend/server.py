@@ -26,8 +26,10 @@ def root_for(id):
  if not p.is_dir():raise ValueError('unknown session')
  return p
 def state(p):
- if (p/'receipt.json').exists():return read(p/'receipt.json')
  proc=PROCS.get(p.name)
+ if proc is not None and proc.poll() is None:
+  return {'status':'RUNNING','cancel_requested':(p/'CANCEL').exists()}
+ if (p/'receipt.json').exists():return read(p/'receipt.json')
  if proc is not None and proc.poll() is not None:return {'status':'FAILED','runtime_exit':proc.returncode,'error':'worker exited without receipt'}
  return {'status':'RUNNING' if proc else 'ORPHANED','cancel_requested':(p/'CANCEL').exists()}
 @mcp.tool(annotations=RO)
@@ -43,6 +45,7 @@ def list_recipes()->dict:
   for k in ('domain','done_when'):
    if k in r:e[k]=r[k]
   if r.get('skill'):e['skill']={'file':r['skill']['file'],'sha256':r['skill']['sha256']}
+  if 'skill' in e:e['skill']['name']=r['skill'].get('name') or Path(r['skill']['file']).parent.name
   recipes.append(e)
  return {'recipes':recipes,'version':'0.2.0'}
 @mcp.tool(annotations=WR)

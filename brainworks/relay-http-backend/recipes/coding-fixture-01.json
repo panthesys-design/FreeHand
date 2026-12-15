@@ -5,6 +5,7 @@
   "task": "slugify() in slugify.py gives wrong slugs and tests/test_slugify.py fails. Follow the coding method in the skill: read the failing test and the code, run the tests to reproduce, make the smallest fix in slugify.py (never edit tests/), rerun the tests, write notes.md saying what was wrong, then finish with a final message that states what the last test run showed. The owner checks the result separately.",
   "done_when": "All tests in tests/ pass when run fresh, slugify.py also gives the right slug for inputs the visible tests do not cover, tests/ is unchanged, and notes.md names slugify and what was wrong.",
   "skill": {
+    "name": "coding",
     "file": "skills/coding/SKILL.md",
     "sha256": "feb171f6af07bf4e9066673ecc365fb5681c04b46ced4ae792980989e5a3f4a5"
   },

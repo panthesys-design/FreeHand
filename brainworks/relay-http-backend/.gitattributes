@@ -2,4 +2,5 @@
 fixtures/** -text
 skills/** -text
 owner_check.py -text
+verify_harness2.py -text
 recipes/*.json -text

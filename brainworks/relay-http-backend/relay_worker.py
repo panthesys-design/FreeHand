@@ -1,5 +1,5 @@
 import json,os,sys,time,shutil,hashlib,threading,secrets,re
-from pathlib import Path
+from pathlib import Path,PureWindowsPath
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import subprocess
 BASE=Path(__file__).resolve().parent
@@ -22,6 +22,7 @@ def limits(r):
 def rel_bad(x,root):
  # None when x is a plain relative path (no drive, no backslash, no .. parts) that stays under root
  if not isinstance(x,str) or not x or '\\' in x or ':' in x or x.startswith('/') or any(t in ('','.','..') for t in x.split('/')):return 'is not a plain relative path'
+ if any(t.endswith((' ','.')) or PureWindowsPath(t).is_reserved() for t in x.split('/')):return 'has a reserved name'
  try:(root/x).resolve().relative_to(root.resolve())
  except ValueError:return 'resolves outside its folder'
  return None
@@ -31,7 +32,8 @@ def recipe_problem(r,base):
  W=base/'runs'/'_check'/'work';kind=r.get('kind','check');ts=r.get('trusted_script')
  if kind not in ('check','work'):return 'RECIPE_KIND_INVALID: kind must be "check" or "work"'
  for i,s in enumerate(r.get('sources',[])):
-  for k,root in (('destination',W),('relay_relative',base)):
+  if not s.get('destination'):return 'UNSAFE_PATH: missing source destination'
+  for k,root in (('destination',W),('relay_relative',base),('runtime_relative',FREE),('source',base)):
    if k in s and rel_bad(s[k],root):return f'UNSAFE_PATH: sources[{i}].{k} {rel_bad(s[k],root)}'
  if ts:
   for k,root in (('destination',W),('file',base)):
@@ -47,6 +49,9 @@ def recipe_problem(r,base):
   if sha(base/s['file'])!=s['sha256'].lower():return 'SKILL_HASH_MISMATCH: '+s['file']
  if kind=='check':
   return 'CHECK_RECIPE_HAS_WORK_FIELDS: editable/checks need kind "work"' if 'editable' in r or 'checks' in r else None
+ if not s:return 'WORK_SKILL_MISSING: a work recipe needs a pinned skill'
+ if not r.get('done_when','').strip():return 'WORK_DONE_WHEN_MISSING: specify completion criteria'
+ if not r.get('editable'):return 'EDITABLE_INVALID: a work recipe needs editable files'
  d=r.get('domain')
  if d not in DOM:return 'WORK_DOMAIN_MISSING: a work recipe needs domain '+'/'.join(DOM)
  cs=r.get('checks')
@@ -65,10 +70,16 @@ def do_write(work,recipe,decision):
  """Write the chat's text into an editable file under work/ only; returns the one-off command that shows the real effect."""
  fid=decision.get('file_id');txt=decision.get('text')
  if not isinstance(fid,str) or fid not in recipe.get('editable',[]) or not isinstance(txt,str) or not 0<len(txt)<=60000:raise ValueError('write not allowed')
- q=(work/fid).resolve();q.relative_to(work.resolve())
+ if not SAFE.fullmatch(fid) or rel_bad(fid,work):raise ValueError('unsafe write path')
+ q=work/fid
+ if q.resolve()!=q.absolute():raise ValueError('redirected write path')
  if q.exists() and not q.is_file():raise ValueError('write target is not a file')
  q.parent.mkdir(parents=True,exist_ok=True)
- q.write_bytes(txt.replace('\r\n','\n').replace('\r','\n').encode('utf-8'))
+ tmp=q.with_name('.write-'+secrets.token_hex(12))
+ try:
+  with tmp.open('xb') as f:f.write(txt.replace('\r\n','\n').replace('\r','\n').encode('utf-8'))
+  os.replace(tmp,q)
+ finally:tmp.unlink(missing_ok=True)
  return f"sha256sum -- '{fid}' && wc -c -- '{fid}'"
 def pending_extra(recipe,n):
  x={}
@@ -76,7 +87,10 @@ def pending_extra(recipe,n):
  if 'editable' in recipe:x['editable']=recipe['editable']
  if recipe.get('skill'):
   k=recipe['skill'];x['skill']={'sha256':k['sha256']}
-  if n==1:x['skill']['text']=(BASE/k['file']).read_bytes().decode('utf-8')
+  if n==1:
+   data=(BASE/k['file']).read_bytes()
+   if hashlib.sha256(data).hexdigest()!=k['sha256'].lower():raise ValueError('SKILL_HASH_MISMATCH')
+   x['skill']['text']=data.decode('utf-8')
  return x
 def rm(q):
  if q.is_dir() and not q.is_symlink():shutil.rmtree(q)
@@ -100,7 +114,9 @@ def finish_work(recipe,root,work,L,run=True):
  def altered():return [s['destination'] for s in recipe['sources'] if s['destination'] not in ed and not ((work/s['destination']).is_file() and sha(work/s['destination'])==s['sha256'])]
  changed=altered();res={'schema':'work-recipe-v1','domain':recipe['domain'],'checks':[],'trusted_script_ok':True,'ignored_chat_verification':forged}
  for c in recipe['checks'] if run else []:
-  rm(work/ts['destination']);shutil.copy2(BASE/ts['file'],work/ts['destination'])
+  target=work/ts['destination']
+  if target.parent.resolve()!=target.parent.absolute():res['trusted_script_ok']=False;break
+  rm(target);shutil.copy2(BASE/ts['file'],target)
   if sha(work/ts['destination'])!=ts['sha256']:res['trusted_script_ok']=False;break
   rc,tail,late=run_sh(c['command'],work,L['bash_timeout_s'],root/('check-'+c['id']+'.out'))
   res['checks'].append({'id':c['id'],'command':c['command'],'exit_code':rc,'timed_out':late,'output_tail':tail})
@@ -108,7 +124,11 @@ def finish_work(recipe,root,work,L,run=True):
  res['failed_checks']=[c['id'] for c in res['checks'] if c['exit_code']!=0]
  res['missing_checks']=[i for i in req if i not in {c['id'] for c in res['checks']}]
  res['changed_sources']=changed
- res['verified']=bool(run and res['trusted_script_ok'] and not res['failed_checks'] and not res['missing_checks'] and not changed)
+ checks_ok=res['trusted_script_ok'] and not res['failed_checks'] and not res['missing_checks']
+ # The editable module also runs during owner checks. Only the worker publishes either file.
+ if art.exists() or art.is_symlink() or (root/'receipt.json').exists():
+  res['ignored_chat_verification']=True
+ res['verified']=bool(run and not res['ignored_chat_verification'] and checks_ok and not changed)
  write(art,res);return res
 def worker(root):
  recipe=read(root/'recipe.json')
@@ -127,8 +147,8 @@ def worker(root):
  if recipe.get('trusted_script'):
   s=recipe['trusted_script'];p=BASE/s['file']
   if sha(p)!=s['sha256']:raise ValueError('trusted script changed')
-  shutil.copy2(p,work/s['destination'])
-  if recipe.get('kind')=='work':(work/s['destination']).unlink()  # owner script is copied fresh at check time, never visible to the chat's code
+  (work/s['destination']).parent.mkdir(parents=True,exist_ok=True)
+  if recipe.get('kind')!='work':shutil.copy2(p,work/s['destination'])
  cmd={c['id']:c['command'] for c in recipe['commands']}
  allowed=frozenset(cmd.values())
  allowed=set(allowed)
@@ -189,10 +209,11 @@ def worker(root):
   rc=99;meta={'error':type(e).__name__+': '+str(e)[:300]}
  finally:
   server.shutdown();server.server_close()
- if recipe.get('kind')=='work':finish_work(recipe,root,work,L,run=not cancel.exists())
+ is_work=recipe.get('kind')=='work'
+ if is_work:result=finish_work(recipe,root,work,L,run=not cancel.exists() and rc==0)
  unchanged=all(sha(FREE/s['runtime_relative'] if 'runtime_relative' in s else Path(s['source']))==s['sha256'] for s in sources)
  artifact=work/'verification.json'
- result=read(artifact) if artifact.is_file() else None
+ if not is_work:result=read(artifact) if artifact.is_file() else None
  # A model final message alone cannot prove successful completion.
  verified=bool(rc==0 and unchanged and isinstance(result,dict) and result.get('verified') is True)
  write(root/'receipt.json',{'status':'CANCELLED' if cancel.exists() else 'VERIFIED' if verified else 'INCOMPLETE','runtime_exit':rc,'source_unchanged':unchanged,'runtime':meta,'wall_seconds':round(time.monotonic()-t,3),'verification':result,'inference_metering':'unavailable in current-chat relay','recipe':recipe['id'],'artifacts':[{ 'name':p.name,'sha256':sha(p)} for p in [artifact] if p.is_file()]})
