@@ -1,14 +1,20 @@
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 LAB = "/home/bbw-worker/brainworks-harness-lab-20261213"
 PINS = {"freehand": "afb971daa798b10c788a401cb6f844eb437d44e1",
         "harness2": "6868817518876de8fd170c6a8354daca273b6191"}
-TESTS = {"governed": "test_governed_h2_cycle.py",
-         "followthrough": "test_followthrough_h2.py",
-         "adapter": "test_harness2.py"}
-REQUIRED = ("pins", "governed", "followthrough")
-SCHEMA = "harness2-guarded-check-v1"
+# step -> (test file, pytest -k filter or None). The adapter file takes ~28 s whole,
+# too close to the 30 s limit, so it runs as three parts that together cover all of it.
+TESTS = {"governed": ("test_governed_h2_cycle.py", None),
+         "followthrough": ("test_followthrough_h2.py", None),
+         "adapter_1": ("test_harness2.py", "rollout or task_gate or edit_cannot or materialise or trajectory"),
+         "adapter_2": ("test_harness2.py", "harness2_improves"),
+         "adapter_3": ("test_harness2.py", "editor_runs or guarded_native")}
+ADAPTER_PARTS = ("adapter_1", "adapter_2", "adapter_3")
+ADAPTER_TOTAL = 11  # tests in test_harness2.py at the pinned freehand commit
+REQUIRED = ("pins", "governed", "followthrough") + ADAPTER_PARTS
+SCHEMA = "harness2-guarded-check-v2"
 
 
 def wsl_path():
@@ -37,11 +43,16 @@ def run_pins():
 
 def run_test(step):
     t = time.monotonic()
-    r = wsl(LAB + "/freehand", [LAB + "/venv/bin/python", "-m", "pytest",
-                                "tests/" + TESTS[step], "-q", "-p", "no:cacheprovider"])
+    name, keyword = TESTS[step]
+    argv = [LAB + "/venv/bin/python", "-m", "pytest", "tests/" + name, "-q", "-p", "no:cacheprovider"]
+    if keyword:
+        argv += ["-k", keyword]
+    r = wsl(LAB + "/freehand", argv)
     lines = [x for x in r.stdout.splitlines() if x.strip()]
-    return {"passed": r.returncode == 0, "exit_code": r.returncode,
-            "summary": lines[-1].strip() if lines else "",
+    summary = lines[-1].strip() if lines else ""
+    m = re.search(r"(\d+) passed", summary)
+    return {"passed": r.returncode == 0, "exit_code": r.returncode, "summary": summary,
+            "tests_passed": int(m.group(1)) if m else 0,
             "seconds": round(time.monotonic() - t, 1)}
 
 
@@ -70,8 +81,15 @@ def main(step):
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         steps = {}
     steps[step] = res
-    verified = all(isinstance(steps.get(s), dict) and steps[s].get("passed") is True for s in REQUIRED)
-    f.write_text(json.dumps({"schema": SCHEMA, "steps": steps, "verified": verified}, indent=2), encoding="utf-8")
+    done = [s for s in REQUIRED if isinstance(steps.get(s), dict)]
+    failed = [s for s in done if steps[s].get("passed") is not True]
+    missing = [s for s in REQUIRED if s not in done]
+    adapter_tests = sum(steps[s].get("tests_passed", 0) for s in ADAPTER_PARTS if s in done)
+    verified = not failed and not missing and adapter_tests == ADAPTER_TOTAL
+    f.write_text(json.dumps({"schema": SCHEMA, "steps": steps, "failed_steps": failed,
+                             "missing_steps": missing, "adapter_tests_passed": adapter_tests,
+                             "adapter_tests_expected": ADAPTER_TOTAL, "verified": verified},
+                            indent=2), encoding="utf-8")
     print(json.dumps({"step": step, **res}))
     return 0 if res["passed"] else 1
 

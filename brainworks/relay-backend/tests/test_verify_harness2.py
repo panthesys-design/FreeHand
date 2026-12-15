@@ -10,7 +10,7 @@ import verify_harness2 as v
 
 LAB = v.LAB
 H1, H2 = v.PINS["freehand"], v.PINS["harness2"]
-STEPS = ("pins", "governed", "followthrough", "adapter")
+STEPS = ("pins", "governed", "followthrough", "adapter_1", "adapter_2", "adapter_3")
 
 
 class FakeWsl:
@@ -120,23 +120,48 @@ class Steps(Base):
 
 
 class Verified(Base):
-    def test_verified_lifecycle(self):
-        for s in ("pins", "governed"):
+    def all_but_last(self):
+        for s in ("pins", "governed", "followthrough"):
             self.run_step(s)
             self.assertFalse(self.receipt()["verified"])
-        self.run_step("followthrough")
-        self.assertTrue(self.receipt()["verified"])
-        self.run_step("adapter", test_rc=1)
+        self.run_step("adapter_1", summary="7 passed, 4 deselected in 7s")
+        self.run_step("adapter_2", summary="2 passed, 9 deselected in 12s")
+        self.assertFalse(self.receipt()["verified"])
+        self.assertEqual(self.receipt()["missing_steps"], ["adapter_3"])
+
+    def test_verified_lifecycle(self):
+        self.all_but_last()
+        self.run_step("adapter_3", summary="2 passed, 9 deselected in 13s")
         r = self.receipt()
         self.assertTrue(r["verified"])
-        self.assertFalse(r["steps"]["adapter"]["passed"])
-        self.assertEqual(r["schema"], "harness2-guarded-check-v1")
+        self.assertEqual((r["failed_steps"], r["missing_steps"], r["adapter_tests_passed"]), ([], [], 11))
+        self.assertEqual(r["schema"], "harness2-guarded-check-v2")
         self.run_step("followthrough", test_rc=1)
         self.assertFalse(self.receipt()["verified"])
         self.run_step("followthrough")
         self.assertTrue(self.receipt()["verified"])
         self.run_step("pins", dirty=(True, False))
         self.assertFalse(self.receipt()["verified"])
+
+    def test_adapter_timeout_is_not_verified(self):
+        self.all_but_last()
+        self.run_step("adapter_3", timeout=True)
+        r = self.receipt()
+        self.assertFalse(r["verified"])
+        self.assertEqual(r["failed_steps"], ["adapter_3"])
+
+    def test_adapter_parts_must_cover_all_tests(self):
+        self.all_but_last()
+        self.run_step("adapter_3", summary="1 passed, 10 deselected in 13s")
+        r = self.receipt()
+        self.assertFalse(r["verified"])
+        self.assertEqual(r["adapter_tests_passed"], 10)
+
+    def test_keyword_filter_in_argv(self):
+        self.run_step("adapter_2")
+        argv = self.fake.calls[-1][0]
+        self.assertEqual(argv[-2:], ["-k", "harness2_improves"])
+        self.assertIn("tests/test_harness2.py", argv)
 
     def test_corrupt_receipt_restarts(self):
         Path("verification.json").write_text("{not json")
