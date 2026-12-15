@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -159,6 +160,221 @@ class Tests(Base):
         self.assertEqual(code, 0)
         self.assertIn(relay_chat.HOWTO, out)
         self.assertEqual(self.runs, [])
+
+
+class Recovery(Base):
+    def last_output(self):
+        return (self.tmp / relay_chat.OUTPUT_FILE).read_text(encoding="utf-8")
+
+    def test_output_file_written(self):
+        self.next_reply = reply({"status": "STARTING"})
+        code, out = self.go("pending", "sid")
+        text = self.last_output()
+        self.assertEqual(text.splitlines()[0], "COMMAND: pending sid")
+        self.assertIn("STARTING", text)
+
+    def test_output_file_has_error(self):
+        self.next_reply = reply("boom", is_error=True)
+        code, _ = self.go("status", "sid")
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: tool error: boom", self.last_output())
+
+    def test_output_file_overwritten(self):
+        self.go("help")
+        self.go("stop")
+        self.assertTrue(self.last_output().startswith("COMMAND: stop"))
+        self.assertNotIn("HOW TO USE", self.last_output())
+
+    def test_pe_body_not_in_file(self):
+        self.next_reply = reply({"version": "V9", "pe_ack": "ACK1", "canonical": "CANON TEXT"})
+        _, out = self.go("pe")
+        self.assertIn("CANON TEXT", out)
+        text = self.last_output()
+        self.assertNotIn("CANON TEXT", text)
+        self.assertIn("PE VERSION: V9", text)
+        self.assertIn("PE_ACK: ACK1", text)
+        self.assertIn(relay_chat.HOWTO, text)
+        self.assertIn("stdout only", text)
+
+    def test_start_writes_last_session(self):
+        self.next_reply = reply({"session_id": "abc123"})
+        self.go("start", "r", "ACK")
+        self.assertEqual((self.tmp / relay_chat.LAST_SESSION_FILE).read_text(), "abc123")
+
+    def test_last_via_file(self):
+        (self.tmp / relay_chat.LAST_SESSION_FILE).write_text("fromfile")
+        self.next_reply = reply({"status": "RUNNING"})
+        code, out = self.go("last")
+        self.assertEqual(code, 0)
+        self.assertIn("SESSION: fromfile", out)
+        self.assertIn(relay_chat.LAST_SESSION_FILE, out)
+        tool, args = self.sent()
+        self.assertEqual((tool, args), ("session_status", {"session_id": "fromfile"}))
+
+    def test_last_via_runs_fallback(self):
+        runs = self.tmp / "runs"
+        for name, mtime in (("old", 1000), ("new", 2000)):
+            d = runs / name
+            d.mkdir(parents=True)
+            os.utime(d, (mtime, mtime))
+        self.next_reply = reply({"status": "RUNNING"})
+        code, out = self.go("last")
+        self.assertEqual(code, 0)
+        self.assertIn("SESSION: new", out)
+        self.assertIn("runs", out)
+        self.assertEqual(self.sent()[1], {"session_id": "new"})
+
+    def test_last_nothing_is_error(self):
+        code, out = self.go("last")
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: no last session", out)
+        self.assertEqual(self.runs, [])
+
+    def test_last_as_session_id(self):
+        (self.tmp / relay_chat.LAST_SESSION_FILE).write_text("sidX")
+        for cmd in (("pending", "last"), ("status", "last"), ("receipt", "last"),
+                    ("cancel", "last"), ("wait", "last", "1"),
+                    ("cmd", "last", "4", "run_x"), ("final", "last", "4", "done")):
+            self.next_reply = reply({"status": "WAITING_FOR_CHAT_DECISION"})
+            self.go(*cmd)
+            self.assertEqual(self.sent()[1]["session_id"], "sidX", cmd)
+
+
+class WaitAndReasons(Base):
+    def replies(self, *results):
+        it = iter(results)
+        p = mock.patch.object(relay_chat.subprocess, "run", lambda argv, **kw: reply(next(it)))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_wait_success(self):
+        self.replies({"status": "STARTING"}, {"status": "EXECUTING"},
+                     {"status": "WAITING_FOR_CHAT_DECISION", "request_id": 2})
+        code, out = self.go("wait", "sid", "10")
+        self.assertEqual(code, 0)
+        self.assertIn("WAITING_FOR_CHAT_DECISION", out)
+        self.assertNotIn("STOP_REASON", out)
+
+    def test_wait_timeout(self):
+        self.replies(*[{"status": "EXECUTING"}] * 10)
+        clock = iter([0, 1, 2, 3, 4, 5, 6])
+        with mock.patch.object(relay_chat.time, "monotonic", lambda: next(clock)):
+            code, out = self.go("wait", "sid", "3")
+        self.assertEqual(code, 1)
+        self.assertIn("EXECUTING", out)
+        self.assertIn("STOP_REASON: STILL_EXECUTING_AFTER_3S", out)
+
+    def test_wait_cap_and_default(self):
+        self.replies({"status": "STARTING"})
+        clock = iter([0, 1000])
+        with mock.patch.object(relay_chat.time, "monotonic", lambda: next(clock)):
+            _, out = self.go("wait", "sid", "9999")
+        self.assertIn("AFTER_120S", out)
+        self.replies({"status": "STARTING"})
+        clock = iter([0, 1000])
+        with mock.patch.object(relay_chat.time, "monotonic", lambda: next(clock)):
+            _, out = self.go("wait", "sid")
+        self.assertIn("AFTER_40S", out)
+
+    def test_wait_terminal_status_has_reason(self):
+        self.replies({"status": "ORPHANED", "cancel_requested": False})
+        _, out = self.go("wait", "sid")
+        self.assertIn("STOP_REASON: ORPHANED_AFTER_SERVER_RESTART", out)
+
+    def reason_of(self, cmd, result):
+        self.replies(result)
+        _, out = self.go(cmd, "sid")
+        lines = [ln for ln in out.splitlines() if ln.startswith("STOP_REASON")]
+        return lines[0][len("STOP_REASON: "):] if lines else None
+
+    def test_reason_mapping(self):
+        cases = [
+            ({"status": "FAILED", "runtime_exit": 1, "error": "worker exited without receipt"},
+             "WORKER_EXITED_WITHOUT_RECEIPT"),
+            ({"status": "ORPHANED", "cancel_requested": False}, "ORPHANED_AFTER_SERVER_RESTART"),
+            ({"status": "RUNNING", "cancel_requested": True}, "CANCEL_REQUESTED"),
+            ({"status": "CANCELLED", "runtime_exit": 0}, "CANCELLED"),
+            ({"status": "INCOMPLETE", "runtime_exit": 0}, "CANNOT_VERIFY"),
+            ({"status": "FAILED", "error": "ValueError: x"}, "WORKER_ERROR"),
+            ({"status": "RUNNING", "cancel_requested": False}, None),
+            ({"status": "STARTING"}, None),
+            ({"status": "WAITING_FOR_CHAT_DECISION", "request_id": 1}, None),
+            ({"status": "VERIFIED"}, None),
+        ]
+        for result, want in cases:
+            for cmd in ("status", "pending"):
+                self.assertEqual(self.reason_of(cmd, result), want, (cmd, result))
+
+    def test_receipt_wrapper(self):
+        self.assertEqual(self.reason_of("receipt", {"session_id": "s", "receipt": {"status": "INCOMPLETE"}}),
+                         "CANNOT_VERIFY")
+        self.assertIsNone(self.reason_of("receipt", {"session_id": "s", "receipt": {"status": "VERIFIED"}}))
+
+    def test_reason_is_final_line(self):
+        self.replies({"status": "INCOMPLETE"})
+        _, out = self.go("status", "sid")
+        self.assertEqual(out.strip().splitlines()[-1], "STOP_REASON: CANNOT_VERIFY")
+
+    def test_pe_start_error_text_kept(self):
+        p = mock.patch.object(relay_chat, "call_tool", side_effect=relay_chat.RelayError(
+            "tool error: PE rules not loaded in this conversation"))
+        p.start()
+        self.addCleanup(p.stop)
+        code, out = self.go("start", "r", "bad")
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: tool error: PE rules not loaded in this conversation", out)
+
+
+class Selfcheck(Base):
+    ACK = "a" * 64
+
+    def tools(self, gate_open=False):
+        calls = []
+
+        def fake(tool, args=None):
+            calls.append((tool, args))
+            if tool == "pe_rules":
+                return {"version": "V1", "pe_ack": self.ACK, "canonical": "x"}
+            if tool == "list_recipes":
+                return {"recipes": [{"id": "r1", "task": "t", "commands": []}]}
+            if tool == "start_session":
+                if gate_open:
+                    return {"session_id": "leak", "status": "RUNNING"}
+                raise relay_chat.RelayError("tool error: PE rules not loaded in this conversation")
+            return {}
+        p = mock.patch.object(relay_chat, "call_tool", fake)
+        p.start()
+        self.addCleanup(p.stop)
+        return calls
+
+    def test_pass(self):
+        calls = self.tools()
+        code, out = self.go("selfcheck")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("PASS ("), 3)
+        self.assertIn("SELFCHECK: PASS", out)
+        self.assertEqual(calls[2], ("start_session", {"recipe_id": "r1", "pe_ack": "0" * 64}))
+        self.assertIn("SELFCHECK: PASS", (self.tmp / relay_chat.OUTPUT_FILE).read_text())
+
+    def test_fail_when_gate_lets_start_through(self):
+        calls = self.tools(gate_open=True)
+        code, out = self.go("selfcheck")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL (c:", out)
+        self.assertIn("SELFCHECK: FAIL", out)
+        self.assertIn(("cancel_session", {"session_id": "leak"}), calls)
+
+    def test_fail_on_bad_ack_and_no_recipes(self):
+        def fake(tool, args=None):
+            if tool == "pe_rules":
+                return {"version": "V1", "pe_ack": "short"}
+            return {"recipes": []}
+        with mock.patch.object(relay_chat, "call_tool", fake):
+            code, out = self.go("selfcheck")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL (a:", out)
+        self.assertIn("FAIL (b:", out)
+        self.assertIn("SELFCHECK: FAIL", out)
 
 
 if __name__ == "__main__":
