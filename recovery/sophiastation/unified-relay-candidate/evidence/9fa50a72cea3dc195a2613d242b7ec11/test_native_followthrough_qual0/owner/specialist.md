@@ -1,0 +1,1 @@
+Fixture doctrine: verify the actual effect before closure. specialist.md

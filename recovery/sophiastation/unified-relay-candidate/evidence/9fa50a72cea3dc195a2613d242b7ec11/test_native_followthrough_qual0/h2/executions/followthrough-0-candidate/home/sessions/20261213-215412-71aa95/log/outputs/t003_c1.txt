@@ -1,0 +1,2 @@
+$ cat /home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/9fa50a72cea3dc195a2613d242b7ec11/test_native_followthrough_qual0/owner/specialist.md
+Fixture doctrine: verify the actual effect before closure. specialist.md

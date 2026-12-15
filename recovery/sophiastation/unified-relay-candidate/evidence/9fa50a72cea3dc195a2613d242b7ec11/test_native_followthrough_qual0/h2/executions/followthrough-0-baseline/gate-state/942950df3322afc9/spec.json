@@ -1,0 +1,38 @@
+{
+ "at": 1797216851.3656666,
+ "baseline": {
+  "AGENTS.md": "5ac54a0ffe1b59bb692a01474b8c964bb8d50e60bcc1b940d3dbc9ef364cf70a",
+  "scripts/report.py": "c3b6f98ea429b7de3e6814b223d2a8f3982de5b79b1d4d831ce807a6303f2049",
+  "source.txt": "e36fd82dde3732184d9b68b3572f0e8b3ff1c332c7ad791878880eeaca24242a"
+ },
+ "cwd": "/home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/9fa50a72cea3dc195a2613d242b7ec11/test_native_followthrough_qual0/h2/executions/followthrough-0-baseline/work",
+ "policy_sha256": "d73887594e45047d9699a1a095d03b6b84ea9697a02e8c5edf3a73f595dccab3",
+ "session": "20261213-215410-1ba570",
+ "sha256": "b1c11e197075b8f979fcfbf8236b8652aead0b4721cf9f3684afbaeea74112d0",
+ "spec": {
+  "acs": [
+   {
+    "given": "the source text",
+    "id": "AC-001",
+    "line": 5,
+    "must not": "modify source or verification criteria",
+    "text": "Verified document",
+    "then": "answer.txt matches source and verification.json holds its actual hash",
+    "verify": "readback",
+    "when": "the document is written and read back"
+   }
+  ],
+  "assumptions": "none",
+  "goal": "Write the requested document and verify its contents",
+  "in_scope": [
+   "answer.txt",
+   "verification.json"
+  ],
+  "out_scope": [
+   "source.txt",
+   "scripts",
+   "all other files"
+  ]
+ },
+ "status": "passed"
+}

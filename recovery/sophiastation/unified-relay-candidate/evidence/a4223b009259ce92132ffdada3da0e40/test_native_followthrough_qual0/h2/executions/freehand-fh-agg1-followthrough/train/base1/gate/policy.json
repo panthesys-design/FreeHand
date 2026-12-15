@@ -1,0 +1,26 @@
+{
+ "check_timeout": 900,
+ "checks": {
+  "readback": "'/home/bbw-worker/brainworks-harness-lab-20261213/venv/bin/python' /home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/a4223b009259ce92132ffdada3da0e40/test_native_followthrough_qual0/owner/verify.py"
+ },
+ "doctrine": [
+  {
+   "path": "/home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/a4223b009259ce92132ffdada3da0e40/test_native_followthrough_qual0/owner/PE.md",
+   "sha256": "4641f9725e3ab05eb93d83731cecb33f8d0c6f3b5e3b7c045b552b2d7f53d4d8"
+  },
+  {
+   "path": "/home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/a4223b009259ce92132ffdada3da0e40/test_native_followthrough_qual0/owner/CodeAid.md",
+   "sha256": "e27de99859dc0dc51a912a970999446cb6d957b1bd0c6450167cc3b3e5d115ea"
+  },
+  {
+   "path": "/home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/a4223b009259ce92132ffdada3da0e40/test_native_followthrough_qual0/owner/specialist.md",
+   "sha256": "43ed4b53bad5404cc1358f55363ed76549fcdaff1fa3765989791c748b304fa0"
+  }
+ ],
+ "gate_cmd": "/home/bbw-worker/brainworks-harness-lab-20261213/venv/bin/python /home/bbw-worker/brainworks-unified-relay-candidate-20261213/freehand/contrib/taskgate/taskgate.py",
+ "policy_sha256": "3edfab1b91a247a6836f9d6b93692e98f67f11d931560b2e82fe811cb6742052",
+ "protect": [],
+ "schema": 1,
+ "script": "/home/bbw-worker/brainworks-unified-relay-candidate-20261213/freehand/contrib/taskgate/taskgate.py",
+ "script_sha256": "851226ecdb7a0f3771ecbab716d9682a39797f5e49fa1c5c7e0045e47b12b237"
+}

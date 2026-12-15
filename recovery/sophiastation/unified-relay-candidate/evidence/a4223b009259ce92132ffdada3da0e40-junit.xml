@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="16.993" timestamp="2026-12-13T22:00:19.360377-05:00" hostname="SophiaStation"><testcase classname="tests.test_native_relay_followthrough" name="test_native_followthrough_qualification" time="16.859" /></testsuite></testsuites>

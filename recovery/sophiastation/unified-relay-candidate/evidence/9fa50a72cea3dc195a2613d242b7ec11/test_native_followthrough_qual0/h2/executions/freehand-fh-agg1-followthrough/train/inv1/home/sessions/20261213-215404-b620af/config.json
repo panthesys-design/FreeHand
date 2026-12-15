@@ -1,0 +1,21 @@
+{
+ "provider": "openai-chat",
+ "model": "scripted",
+ "reasoning_effort": "high",
+ "workdir": "/home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/9fa50a72cea3dc195a2613d242b7ec11/test_native_followthrough_qual0/h2/executions/freehand-fh-agg1-followthrough/train/inv1/work",
+ "auth": "auto",
+ "api_key_env": "H2_TEST_KEY",
+ "retry_budget_s": null,
+ "gateway": null,
+ "connection_id": "current",
+ "model_defaults": {
+  "reasoning_effort": "high",
+  "context_window": null,
+  "max_output_tokens": null,
+  "request_extra": null,
+  "service_tier": null
+ },
+ "context_window": null,
+ "api_base": "http://127.0.0.1:34907/v1",
+ "project_instructions": true
+}

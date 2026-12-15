@@ -1,0 +1,4 @@
+$ /home/bbw-worker/brainworks-harness-lab-20261213/venv/bin/python /home/bbw-worker/brainworks-unified-relay-candidate-20261213/freehand/contrib/taskgate/taskgate.py done
+== check readback: exit 0
+
+VERDICT: PASS  (the owner still has to accept it; you cannot)

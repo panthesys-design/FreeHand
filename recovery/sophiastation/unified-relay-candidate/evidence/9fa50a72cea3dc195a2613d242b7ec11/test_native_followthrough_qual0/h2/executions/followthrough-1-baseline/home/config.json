@@ -1,0 +1,19 @@
+{
+ "hooks": {
+  "post_bash": [
+   {
+    "command": "/home/bbw-worker/brainworks-harness-lab-20261213/venv/bin/python /home/bbw-worker/brainworks-unified-relay-candidate-20261213/freehand/contrib/taskgate/taskgate.py hook",
+    "timeout_s": 30
+   }
+  ],
+  "pre_bash": [
+   {
+    "command": "/home/bbw-worker/brainworks-harness-lab-20261213/venv/bin/python /home/bbw-worker/brainworks-unified-relay-candidate-20261213/freehand/contrib/taskgate/taskgate.py hook",
+    "timeout_s": 30
+   }
+  ]
+ },
+ "projects": {
+  "/home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/9fa50a72cea3dc195a2613d242b7ec11/test_native_followthrough_qual0/h2/executions/followthrough-1-baseline/work": "trusted"
+ }
+}

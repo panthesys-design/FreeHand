@@ -1,0 +1,24 @@
+{
+ "at": 1797217232.6448271,
+ "changed": [
+  "answer.txt",
+  "verification.json"
+ ],
+ "checks": {
+  "readback": {
+   "command": "'/home/bbw-worker/brainworks-harness-lab-20261213/venv/bin/python' /home/bbw-worker/brainworks-unified-relay-candidate-20261213/evidence/a4223b009259ce92132ffdada3da0e40/test_native_followthrough_qual0/owner/verify.py",
+   "exit": 0,
+   "seconds": 0.03,
+   "tail": ""
+  }
+ },
+ "kind": "done",
+ "manual_acs": [],
+ "policy_sha256": "3edfab1b91a247a6836f9d6b93692e98f67f11d931560b2e82fe811cb6742052",
+ "reasons": [],
+ "session": "20261213-220031-63a852",
+ "spec_sha256": "b1c11e197075b8f979fcfbf8236b8652aead0b4721cf9f3684afbaeea74112d0",
+ "tree_sha256": "15bf73810209ef9948f3a098738d60038b4c5a0960a4ff5a33d3448ac3f0503a",
+ "verdict": "PASS",
+ "warnings": []
+}

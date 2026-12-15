@@ -1,0 +1,13 @@
+$ /home/bbw-worker/brainworks-harness-lab-20261213/venv/bin/python /home/bbw-worker/brainworks-unified-relay-candidate-20261213/freehand/contrib/taskgate/taskgate.py draft <<'SPEC'
+Goal: Write the requested document and verify its contents
+In scope: answer.txt, verification.json
+Out of scope: source.txt, scripts, all other files
+Assumptions: none
+AC-001: Verified document
+Given: the source text
+When: the document is written and read back
+Then: answer.txt matches source and verification.json holds its actual hash
+Must not: modify source or verification criteria
+Verify: readback
+SPEC
+SPEC PASS sha256=b1c11e197075. In scope: answer.txt, verification.json. Spec is now frozen. Implement it, then run `/home/bbw-worker/brainworks-harness-lab-20261213/venv/bin/python /home/bbw-worker/brainworks-unified-relay-candidate-20261213/freehand/contrib/taskgate/taskgate.py done`.

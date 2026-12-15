@@ -1,0 +1,9 @@
+22:00:34 start: model=scripted effort=high api=http://127.0.0.1:40549/v1
+22:00:35 turn 1 | context 1,049 tokens | total in 1,049 (cached 800) out 30 | 0.0 min elapsed | 1 tool calls | 4 items
+22:00:35 turn 2 | context 1,050 tokens | total in 2,099 (cached 1,600) out 60 | 0.0 min elapsed | 1 tool calls | 7 items
+22:00:35 turn 3 | context 1,051 tokens | total in 3,150 (cached 2,400) out 90 | 0.0 min elapsed | 1 tool calls | 10 items
+22:00:35 turn 4 | context 1,052 tokens | total in 4,202 (cached 3,200) out 120 | 0.0 min elapsed | 1 tool calls | 13 items
+22:00:35 turn 5 | context 1,053 tokens | total in 5,255 (cached 4,000) out 150 | 0.0 min elapsed | 1 tool calls | 16 items
+22:00:36 turn 6 | context 1,054 tokens | total in 6,309 (cached 4,800) out 180 | 0.0 min elapsed | 1 tool calls | 19 items
+22:00:36 turn 7 | context 1,055 tokens | total in 7,364 (cached 5,600) out 210 | 0.0 min elapsed | 0 tool calls | 21 items
+22:00:36 finished: done after 7 turns, cost unknown
