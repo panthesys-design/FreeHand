@@ -1,0 +1,32 @@
+{
+  "id": "harness2-guarded-check",
+  "task": "Run the approved commands pins, governed, followthrough, then adapter, then read_receipt. Report only what the command outputs and the receipt show.",
+  "sources": [],
+  "trusted_script": {
+    "file": "verify_harness2.py",
+    "destination": "verify_harness2.py",
+    "sha256": "5a72b0e87d78570b831cd565f0f1237296848e12996c9a05181f7e5ea30e5c7b"
+  },
+  "commands": [
+    {
+      "id": "pins",
+      "command": "python -B verify_harness2.py pins"
+    },
+    {
+      "id": "governed",
+      "command": "python -B verify_harness2.py governed"
+    },
+    {
+      "id": "followthrough",
+      "command": "python -B verify_harness2.py followthrough"
+    },
+    {
+      "id": "adapter",
+      "command": "python -B verify_harness2.py adapter"
+    },
+    {
+      "id": "read_receipt",
+      "command": "cat verification.json"
+    }
+  ]
+}
