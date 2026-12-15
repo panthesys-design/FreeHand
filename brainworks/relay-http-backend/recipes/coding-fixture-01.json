@@ -1,0 +1,69 @@
+{
+  "id": "coding-fixture-01",
+  "kind": "work",
+  "domain": "coding",
+  "task": "slugify() in slugify.py gives wrong slugs and tests/test_slugify.py fails. Follow the coding method in the skill: read the failing test and the code, run the tests to reproduce, make the smallest fix in slugify.py (never edit tests/), rerun the tests, write notes.md saying what was wrong, then finish with a final message that states what the last test run showed. The owner checks the result separately.",
+  "done_when": "All tests in tests/ pass when run fresh, slugify.py also gives the right slug for inputs the visible tests do not cover, tests/ is unchanged, and notes.md names slugify and what was wrong.",
+  "skill": {
+    "file": "skills/coding/SKILL.md",
+    "sha256": "feb171f6af07bf4e9066673ecc365fb5681c04b46ced4ae792980989e5a3f4a5"
+  },
+  "editable": [
+    "slugify.py",
+    "notes.md"
+  ],
+  "sources": [
+    {
+      "relay_relative": "fixtures/coding-fixture-01/slugify.py",
+      "destination": "slugify.py",
+      "sha256": "a4b29e038cade039862aec625d6737cf3b84e3a1b02456c2003bf1e5f5049d8f"
+    },
+    {
+      "relay_relative": "fixtures/coding-fixture-01/tests/test_slugify.py",
+      "destination": "tests/test_slugify.py",
+      "sha256": "7146e64eac0dc20abf407ba15f73d853add2eca5b7876aac398e15bfd5823ba8"
+    }
+  ],
+  "trusted_script": {
+    "file": "owner_check.py",
+    "destination": "owner_check.py",
+    "sha256": "e48fe3ddfe7ca81d51dbdcfd97bf29e9eb60cf8668fc7243d47264a27821b60c"
+  },
+  "commands": [
+    {
+      "id": "show_src",
+      "command": "cat slugify.py"
+    },
+    {
+      "id": "show_test",
+      "command": "cat tests/test_slugify.py"
+    },
+    {
+      "id": "run_tests",
+      "command": "python -B -m unittest discover -s tests -v"
+    },
+    {
+      "id": "show_notes",
+      "command": "cat notes.md"
+    }
+  ],
+  "checks": [
+    {
+      "id": "skill_usage",
+      "command": "python -B owner_check.py skill_usage"
+    },
+    {
+      "id": "unit",
+      "command": "python -B owner_check.py unit"
+    },
+    {
+      "id": "regression",
+      "command": "python -B owner_check.py regression"
+    }
+  ],
+  "limits": {
+    "max_turns": 20,
+    "bash_timeout_s": 60,
+    "decision_timeout_s": 600
+  }
+}

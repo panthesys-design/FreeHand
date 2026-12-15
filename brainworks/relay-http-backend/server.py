@@ -2,7 +2,7 @@ import argparse,json,os,sys,re,time,subprocess,secrets,threading,hashlib,shutil
 from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from relay_worker import write,read,sha
+from relay_worker import write,read,sha,recipe_problem
 BASE=Path(__file__).resolve().parent
 RUNS=BASE/'runs';RUNS.mkdir(exist_ok=True)
 LOCK=threading.RLock()
@@ -39,8 +39,12 @@ def list_recipes()->dict:
  """List locally approved bounded recipes. Recipes are registered by the workstation owner, not from chat."""
  recipes=[]
  for p in sorted((BASE/'recipes').glob('*.json')):
-  r=read(p);recipes.append({'id':r['id'],'task':r['task'],'commands':r['commands']})
- return {'recipes':recipes,'version':'0.1.3'}
+  r=read(p);e={'id':r['id'],'task':r['task'],'commands':r['commands'],'kind':r.get('kind','check')}
+  for k in ('domain','done_when'):
+   if k in r:e[k]=r[k]
+  if r.get('skill'):e['skill']={'file':r['skill']['file'],'sha256':r['skill']['sha256']}
+  recipes.append(e)
+ return {'recipes':recipes,'version':'0.2.0'}
 @mcp.tool(annotations=WR)
 def start_session(recipe_id:str,pe_ack:str='')->dict:
  """Start one isolated Freehand execution using an existing owner-approved recipe, after user authorization. Requires pe_ack from pe_rules."""
@@ -51,6 +55,8 @@ def start_session(recipe_id:str,pe_ack:str='')->dict:
  rp=BASE/'recipes'/(recipe_id+'.json')
  if not rp.is_file():raise ValueError('unknown approved recipe')
  r=read(rp)
+ why=recipe_problem(r,BASE)
+ if why:raise ValueError('recipe refused: '+why)
  with LOCK:
   if sum(proc.poll() is None for proc in PROCS.values())>=MAX_RUNS:raise ValueError('worker busy; one active session maximum')
   sid=secrets.token_hex(16);p=RUNS/sid;p.mkdir()
@@ -74,8 +80,8 @@ def read_pending_request(session_id:str)->dict:
  if (p/'bridge'/f"response-{r['request_id']}.json").exists():return {'status':'EXECUTING','last_request_id':r['request_id']}
  return {'status':'WAITING_FOR_CHAT_DECISION',**r}
 @mcp.tool(annotations=WR)
-def submit_decision(session_id:str,request_id:int,kind:str,command_id:str='',text:str='',description:str='')->dict:
- """Submit exactly one response to the current request. kind=command uses an approved command_id; kind=final uses text. No raw shell."""
+def submit_decision(session_id:str,request_id:int,kind:str,command_id:str='',text:str='',description:str='',file_id:str='')->dict:
+ """Submit exactly one response to the current request. kind=command uses an approved command_id; kind=final uses text; kind=write puts text (1..60000 chars) into file_id, which must be in the recipe's editable list. No raw shell."""
  p=root_for(session_id)
  with LOCK:
   if state(p)['status']!='RUNNING' or (p/'CANCEL').exists():raise ValueError('session not accepting decisions')
@@ -86,6 +92,10 @@ def submit_decision(session_id:str,request_id:int,kind:str,command_id:str='',tex
   if kind=='command':
    if command_id not in {c['id'] for c in r['available_commands']}:raise ValueError('command not approved')
    decision={'kind':kind,'command_id':command_id,'description':description[:200]}
+  elif kind=='write':
+   if file_id not in read(p/'recipe.json').get('editable',[]):raise ValueError('file not editable in this recipe: '+file_id[:200])
+   if not 0<len(text)<=60000:raise ValueError('write text must be 1..60000 characters')
+   decision={'kind':kind,'file_id':file_id,'text':text}
   elif kind=='final':
    if not 0<len(text)<=8000:raise ValueError('final text must be 1..8000 characters')
    decision={'kind':kind,'text':text}
