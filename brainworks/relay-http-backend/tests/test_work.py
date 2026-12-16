@@ -239,7 +239,7 @@ class MachineConfig(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         shutil.copyfile(BASE / 'relay_worker.py', Path(tmp.name) / 'relay_worker.py')
         code = 'import sys; sys.path.insert(0, %r); import relay_worker' % tmp.name
-        p = subprocess.run([sys.executable, '-I', '-B', '-c', code], cwd=tmp.name,
+        p = subprocess.run([sys.executable, '-I', '-B', '-c', code], cwd=tmp.name, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                            capture_output=True, text=True)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('MACHINE_CONFIG_MISSING', p.stderr)

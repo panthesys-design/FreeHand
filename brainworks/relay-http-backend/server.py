@@ -2,7 +2,7 @@ import argparse,json,os,sys,re,time,subprocess,secrets,threading,hashlib,shutil
 from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from relay_worker import write,read,sha,recipe_problem,pid_alive,START_GRACE_S,STALE_S
+from relay_worker import write,read,sha,recipe_problem,pid_alive,START_GRACE_S,STALE_S,NO_WINDOW
 FINISH_WAIT_S=10  # a start waits this long for a finished worker (receipt written, pid still exiting) before refusing busy
 STALL_CAP_S=1200  # longer than the 900 s decision-timeout cap: a live pid this stale is treated as unrelated
 BASE=Path(__file__).resolve().parent
@@ -72,7 +72,7 @@ def terminate_stalled(p):
  w=read_retry(p/'worker.json');hb=read_retry(p/'heartbeat') if (p/'heartbeat').exists() else {}
  if hb.get('token')!=w.get('token'):return 'not terminated: heartbeat token does not match worker.json'
  pid=int(w['pid'])
- if os.name=='nt':subprocess.run(['taskkill','/PID',str(pid),'/F'],capture_output=True)
+ if os.name=='nt':subprocess.run(['taskkill','/PID',str(pid),'/F'],capture_output=True,creationflags=NO_WINDOW)
  else:
   try:os.kill(pid,9)
   except OSError:pass
@@ -92,7 +92,7 @@ def existing_session(claim,recipe_id):
   time.sleep(0.2)
 def launch_worker(p,env):
  """Run the launcher, which starts the worker detached and exits. The worker is not a child of this server."""
- r=subprocess.run([sys.executable,'-B',str(RELAY_WORKER),'--detach',str(WORKER_SCRIPT),str(p)],cwd=str(p),env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),timeout=60)
+ r=subprocess.run([sys.executable,'-B',str(RELAY_WORKER),'--detach',str(WORKER_SCRIPT),str(p)],cwd=str(p),env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=NO_WINDOW,timeout=60)
  if r.returncode!=0:
   write(p/'receipt.json',{'status':'FAILED','error':'worker did not start: '+r.stderr.decode('utf-8','replace')[-300:]})
   raise ValueError('worker did not start')

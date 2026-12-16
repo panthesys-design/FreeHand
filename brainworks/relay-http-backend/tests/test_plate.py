@@ -144,7 +144,7 @@ class Plate(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def intake(self):
-        p = subprocess.run([sys.executable, '-I', '-B', 'plate_check.py', 'intake'], cwd=str(self.work),
+        p = subprocess.run([sys.executable, '-I', '-B', 'plate_check.py', 'intake'], cwd=str(self.work), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                            capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
 

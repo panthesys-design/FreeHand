@@ -18,7 +18,9 @@ def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 HEARTBEAT_S=5      # worker rewrites heartbeat this often
 STALE_S=20         # heartbeat older than this = worker lost
 START_GRACE_S=60   # a run folder with no worker.json this young is still starting
-DETACHED_PROCESS,CREATE_NEW_PROCESS_GROUP,CREATE_NO_WINDOW,CREATE_BREAKAWAY_FROM_JOB=0x8,0x200,0x08000000,0x01000000
+NO_WINDOW=getattr(subprocess,'CREATE_NO_WINDOW',0)  # hidden console: children inherit it, so nothing pops up
+NEW_GROUP=getattr(subprocess,'CREATE_NEW_PROCESS_GROUP',0)
+BREAKAWAY=0x01000000  # CREATE_BREAKAWAY_FROM_JOB (not exported by subprocess)
 def pid_alive(pid):
  """True if the process exists and is still running (Windows: exit code STILL_ACTIVE; no signal sent)."""
  if os.name!='nt':
@@ -49,18 +51,20 @@ def start_heartbeat(root,token):
  except OSError:pass
  threading.Thread(target=beat,daemon=True).start()
 def launch_detached(worker_script,root):
- """Run worker_script on root as a process the caller does not own: detached, new group, no window, out of any job if allowed.
- Called by a short-lived launcher process, so the worker's parent is already gone when the server is killed."""
+ """Run worker_script on root as a process the caller does not own: new group, hidden console, out of any job if allowed.
+ Called by a short-lived launcher process, so the worker's parent is already gone when the server is killed.
+ No DETACHED_PROCESS: a detached process gives every console child a new visible window."""
  cmd=[sys.executable,'-B',str(worker_script),str(root)]
  with (root/'worker.log').open('ab') as out:
   kw=dict(cwd=str(root),stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT)
   if os.name!='nt':
-   subprocess.Popen(cmd,start_new_session=True,**kw);return
+   subprocess.Popen(cmd,start_new_session=True,creationflags=NO_WINDOW,**kw);return
   last=None
-  for flags in (DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW|CREATE_BREAKAWAY_FROM_JOB,DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW):
+  for flags in (NO_WINDOW|NEW_GROUP|BREAKAWAY,NO_WINDOW|NEW_GROUP):
    try:subprocess.Popen(cmd,creationflags=flags,**kw);return
    except OSError as e:last=e  # breakaway refused by a job object: retry without it
   raise last
+
 # --- work recipes (kind "work"): shared by server.py (refusals) and the worker ---
 DOM={'coding':('skill_usage','unit','regression'),'animation':('skill_usage','joint_geometry','vision_review','export'),'hearth':('skill_usage','source_identity','diagram_vision','qa','safety_review'),'character_plate':('skill_usage','files','canvas','background','pose_count')}
 LIM={'max_turns':(10,4,40),'bash_timeout_s':(35,10,300),'decision_timeout_s':(300,60,900)}
@@ -233,10 +237,10 @@ def rm(q):
 def run_sh(cmd,cwd,timeout,outf):
  b=shutil.which('bash') or shutil.which('sh') or 'bash'
  with open(outf,'wb') as f:
-  p=subprocess.Popen([b,'-lc',cmd],cwd=cwd,stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,start_new_session=os.name!='nt')
+  p=subprocess.Popen([b,'-lc',cmd],cwd=cwd,stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,start_new_session=os.name!='nt',creationflags=NO_WINDOW)
   try:rc=p.wait(timeout=timeout);late=False
   except subprocess.TimeoutExpired:
-   if os.name=='nt':subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True)
+   if os.name=='nt':subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True,creationflags=NO_WINDOW)
    else:
     try:os.killpg(p.pid,9)
     except OSError:pass

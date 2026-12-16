@@ -1,3 +1,5 @@
+import ast
+import hashlib
 import json
 import os
 import subprocess
@@ -12,6 +14,8 @@ BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE))
 import relay_worker as rw  # noqa: E402
 import server  # noqa: E402
+
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # tests start processes too: no visible consoles
 
 # A stand-in worker. It speaks the same run-folder protocol as relay_worker.py:
 # worker.json (pid + token), heartbeat (token + time), receipt.json at the end.
@@ -94,7 +98,41 @@ def pid_alive(pid):
 
 
 def kill_tree(pid):
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+
+
+RUN_DIRS = []  # every run folder a test created: tearDownModule proves no worker from them is still alive
+
+
+def worker_pids(runs):
+    pids = []
+    for d in runs.iterdir() if runs.exists() else []:
+        wj = d / "worker.json"
+        if wj.exists():
+            try:
+                pid = int(json.loads(wj.read_text(encoding="utf-8"))["pid"])
+                if pid != os.getpid():  # some liveness tests stand in the runner itself as a "live" worker
+                    pids.append(pid)
+            except (ValueError, KeyError, OSError):
+                pass
+    return pids
+
+
+def kill_workers(runs):
+    for pid in worker_pids(runs):
+        if pid_alive(pid):
+            kill_tree(pid)
+
+
+def tearDownModule():
+    leaked = []
+    for runs in RUN_DIRS:
+        for pid in worker_pids(runs):
+            if pid_alive(pid):
+                leaked.append(pid)
+                kill_tree(pid)
+    if leaked:
+        raise AssertionError("stand-in workers left alive by the suite (now killed): %s" % leaked)
 
 
 class Env(unittest.TestCase):
@@ -104,6 +142,8 @@ class Env(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.runs = self.tmp / "runs"
         self.runs.mkdir()
+        RUN_DIRS.append(self.runs)
+        self.addCleanup(lambda: kill_workers(self.runs))  # runs before tmp.cleanup (LIFO)
         (self.tmp / "recipes").mkdir()
         (self.tmp / "recipes" / "fake.json").write_text('{"id": "fake"}', encoding="utf-8")
         self.fake = self.tmp / "fake_worker.py"
@@ -148,7 +188,7 @@ class Liveness(Env):
         self.assertIn("heartbeat stale", st["error"])
 
     def test_dead_pid_is_worker_lost(self):
-        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead = subprocess.Popen([sys.executable, "-c", "pass"], creationflags=NO_WINDOW)
         dead.wait()
         folder = self.runs / ("c" * 32)
         self.write_worker(folder, dead.pid)
@@ -162,7 +202,7 @@ class Liveness(Env):
         self.assertEqual(server.state(folder)["status"], "STALLED")
 
     def test_receipt_wins_once_pid_is_gone(self):
-        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead = subprocess.Popen([sys.executable, "-c", "pass"], creationflags=NO_WINDOW)
         dead.wait()
         folder = self.runs / ("e" * 32)
         self.write_worker(folder, dead.pid, heartbeat_age=60)
@@ -201,7 +241,7 @@ class Detach(Env):
         host = self.tmp / "host.py"
         host.write_text(HOST % {"base": str(BASE), "tmp": str(self.tmp), "runs": str(self.runs),
                                 "fake": str(self.fake)}, encoding="utf-8")
-        p = subprocess.Popen([sys.executable, "-B", str(host)], stdout=subprocess.PIPE,
+        p = subprocess.Popen([sys.executable, "-B", str(host)], creationflags=NO_WINDOW, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: kill_tree(p.pid))
         sid = p.stdout.readline().strip()
@@ -272,7 +312,7 @@ class Stall(Env):
         self.assertFalse((folder / "bridge" / "response-1.json").exists())
 
     def test_cancel_on_stalled_terminates_matching_worker(self):
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], creationflags=NO_WINDOW)
         self.addCleanup(child.kill)
         folder = self.runs / ("7" * 32)
         self.write_worker(folder, child.pid, token="t" * 32, heartbeat_age=60)
@@ -284,7 +324,7 @@ class Stall(Env):
         self.assertIsNotNone(child.returncode)
 
     def test_cancel_on_stalled_does_not_kill_on_token_mismatch(self):
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], creationflags=NO_WINDOW)
         self.addCleanup(child.kill)
         folder = self.runs / ("9" * 32)
         self.write_worker(folder, child.pid, token="t" * 32, heartbeat_token="u" * 32, heartbeat_age=60)
@@ -352,6 +392,41 @@ class StartedAt(Env):
         self.assertEqual(server.active_count(), 0)
 
 
+class NoConsoleWindows(unittest.TestCase):
+    """Brian's screen: no relay process may open a visible console window. Every subprocess call must pass creationflags
+    (hidden console via CREATE_NO_WINDOW), and the detached-console flag must not appear in code (checked on the AST,
+    so comments and docstrings do not count)."""
+    MARKER = "DETACHED" + "_PROCESS"
+
+    # Owner-pinned trusted scripts (recipes pin their sha256): they are not edited, so their subprocess calls are not
+    # changed either. Their calls run as children of a worker, which has a hidden console, so they open no window.
+    PINNED = {
+        "owner_check.py": "a27335f5cdefce7b742d3c3f9f2144fb399ce34c620f9f475309bc0eb4d0bb13",
+        "verify_harness2.py": "80a72edbf03e3f77a6563858e3f9ecbc3183b3fa256617872d2e277382286697",
+    }
+
+    def test_every_subprocess_call_passes_creationflags(self):
+        bad = []
+        for f in sorted(list(BASE.glob("*.py")) + list((BASE / "tests").glob("*.py"))):
+            text = f.read_bytes()
+            if f.name in self.PINNED:
+                self.assertEqual(hashlib.sha256(text).hexdigest(), self.PINNED[f.name], f.name + " is pinned")
+                continue
+            tree = ast.parse(text.decode("utf-8"))
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+                        and node.func.attr in ("run", "Popen", "call", "check_call", "check_output")):
+                    if not any(k.arg == "creationflags" for k in node.keywords):
+                        bad.append("%s:%d no creationflags" % (f.name, node.lineno))
+                named = ((isinstance(node, ast.Name) and node.id == self.MARKER)
+                         or (isinstance(node, ast.Attribute) and node.attr == self.MARKER)
+                         or (isinstance(node, ast.Constant) and node.value == self.MARKER))
+                if named:
+                    bad.append("%s:%d uses the detached-console flag" % (f.name, node.lineno))
+        self.assertEqual(bad, [])
+
+
 class Heartbeat(unittest.TestCase):
     def test_heartbeat_interval_and_staleness(self):
         self.assertLessEqual(rw.HEARTBEAT_S, 5)
@@ -417,7 +492,7 @@ class RequestId(Env):
         starter.write_text(START_ONCE % {"base": str(BASE), "tmp": str(self.tmp),
                                          "runs": str(self.runs), "fake": str(self.fake)},
                            encoding="utf-8")
-        procs = [subprocess.Popen([sys.executable, "-B", str(starter), "race-1"],
+        procs = [subprocess.Popen([sys.executable, "-B", str(starter), "race-1"], creationflags=NO_WINDOW,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                  for _ in range(2)]
         outs = []

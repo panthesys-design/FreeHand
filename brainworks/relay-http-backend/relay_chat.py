@@ -60,7 +60,7 @@ def ensure_server():
     if port_open():
         return
     flags = 0
-    for name in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
+    for name in ("CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):  # never DETACHED_PROCESS: it gives children a visible console
         flags |= getattr(subprocess, name, 0)
     with open(BASE / LOG_FILE, "ab") as log:
         proc = subprocess.Popen(
@@ -89,7 +89,7 @@ def call_tool(tool, args=None):
         transport = {"stdin": subprocess.DEVNULL}
     env = dict(os.environ, PYTHONUTF8="1")
     proc = subprocess.run(argv, cwd=str(BASE), env=env, capture_output=True,
-                          encoding="utf-8", errors="replace", **transport)
+                          encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **transport)
     lines = [ln for ln in (proc.stdout or "").splitlines() if ln.strip()]
     if proc.returncode != 0 or not lines:
         raise RelayError("client failed (exit %s): %s"
@@ -269,7 +269,8 @@ def stop_server():
     pid = int(pid_path.read_text(encoding="utf-8").strip())
     try:
         if os.name == "nt":  # the venv launcher spawns the real server as a child
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=True)
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         else:
             os.kill(pid, 15)
         (BASE / ".local-test-token").unlink(missing_ok=True)
