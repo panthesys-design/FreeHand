@@ -40,16 +40,50 @@ def pid_alive(pid):
   if not k.GetExitCodeProcess(h,ctypes.byref(code)):return True
   return code.value==259  # STILL_ACTIVE
  finally:k.CloseHandle(h)
+def process_created_epoch(pid):
+ """Windows only: creation time of pid as epoch seconds, or None when the process cannot be opened."""
+ import ctypes
+ from ctypes import wintypes
+ class FT(ctypes.Structure):_fields_=[('lo',wintypes.DWORD),('hi',wintypes.DWORD)]
+ k=ctypes.WinDLL('kernel32',use_last_error=True)
+ k.OpenProcess.restype=wintypes.HANDLE;k.OpenProcess.argtypes=(wintypes.DWORD,wintypes.BOOL,wintypes.DWORD)
+ k.GetProcessTimes.argtypes=(wintypes.HANDLE,ctypes.POINTER(FT),ctypes.POINTER(FT),ctypes.POINTER(FT),ctypes.POINTER(FT))
+ k.CloseHandle.argtypes=(wintypes.HANDLE,)
+ h=k.OpenProcess(0x1000,False,int(pid))
+ if not h:return None
+ try:
+  c,e,ke,u=FT(),FT(),FT(),FT()
+  if not k.GetProcessTimes(h,ctypes.byref(c),ctypes.byref(e),ctypes.byref(ke),ctypes.byref(u)):return None
+  return ((c.hi<<32)|c.lo)/1e7-11644473600
+ finally:k.CloseHandle(h)
+def pid_is_worker(pid,started,created=None):
+ """True while pid is still the worker: running, and the same process that wrote worker.json (pids get reused).
+ created = the worker's own process creation time, recorded in worker.json. Without it, the process must not
+ have been created after worker.json's start."""
+ if not pid_alive(pid):return False
+ if os.name!='nt':return True
+ now=process_created_epoch(pid)
+ if now is None:return True
+ if created is not None:return abs(now-float(created))<1
+ return now<=float(started)+2
 def start_heartbeat(root,token):
- """Write root/heartbeat now and every HEARTBEAT_S seconds from a daemon thread."""
+ """Write root/heartbeat now and every HEARTBEAT_S seconds from a daemon thread. Returns (stop event, thread)."""
+ stop=threading.Event()
  def beat():
-  while True:
+  while not stop.wait(HEARTBEAT_S):
    try:write(root/'heartbeat',{'token':token,'time':time.time()})
    except OSError:pass
-   time.sleep(HEARTBEAT_S)
  try:write(root/'heartbeat',{'token':token,'time':time.time()})
  except OSError:pass
- threading.Thread(target=beat,daemon=True).start()
+ th=threading.Thread(target=beat,daemon=True);th.start()
+ return stop,th
+def finish_heartbeat(root,token,stop,thread):
+ """After receipt.json is written: stop beating and write a final heartbeat with finished true, so the server
+ treats the receipt as final even if this process lingers. Writes nothing when there is no receipt."""
+ stop.set();thread.join(HEARTBEAT_S+2)
+ if not (root/'receipt.json').exists():return
+ try:write(root/'heartbeat',{'token':token,'time':time.time(),'finished':True})
+ except OSError:pass
 def launch_detached(worker_script,root):
  """Run worker_script on root as a process the caller does not own: new group, hidden console, out of any job if allowed.
  Called by a short-lived launcher process, so the worker's parent is already gone when the server is killed.
@@ -371,10 +405,11 @@ if __name__=='__main__':
   launch_detached(Path(sys.argv[2]),Path(sys.argv[3]));raise SystemExit(0)
  root=Path(sys.argv[1]).resolve()
  token=secrets.token_hex(16)
- write(root/'worker.json',{'pid':os.getpid(),'token':token,'started':time.time()})
- start_heartbeat(root,token)
+ write(root/'worker.json',{'pid':os.getpid(),'token':token,'started':time.time(),'created':process_created_epoch(os.getpid())})
+ stop,beat_thread=start_heartbeat(root,token)
  try:worker(root)
  except Exception as e:
   write(root/'receipt.json',{'status':'FAILED','error':type(e).__name__+': '+str(e)[:500]})
   raise
+ finally:finish_heartbeat(root,token,stop,beat_thread)
 

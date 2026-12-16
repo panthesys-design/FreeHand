@@ -2,7 +2,7 @@ import argparse,json,os,sys,re,time,subprocess,secrets,threading,hashlib,shutil
 from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-from relay_worker import write,read,sha,recipe_problem,pid_alive,START_GRACE_S,STALE_S,NO_WINDOW
+from relay_worker import write,read,sha,recipe_problem,pid_alive,pid_is_worker,START_GRACE_S,STALE_S,NO_WINDOW
 FINISH_WAIT_S=10  # a start waits this long for a finished worker (receipt written, pid still exiting) before refusing busy
 STALL_CAP_S=1200  # longer than the 900 s decision-timeout cap: a live pid this stale is treated as unrelated
 BASE=Path(__file__).resolve().parent
@@ -40,17 +40,24 @@ def worker_status(p):
  (or since worker.json was written, if no matching heartbeat exists yet)."""
  w=read_retry(p/'worker.json');hb=read_retry(p/'heartbeat') if (p/'heartbeat').exists() else {}
  last=float(hb['time']) if hb.get('token')==w.get('token') and 'time' in hb else float(w.get('started',0))
- return pid_alive(w['pid']),time.time()-last,int(w['pid'])
+ return pid_is_worker(w['pid'],w.get('started',0),w.get('created')),time.time()-last,int(w['pid'])
 def started_at(p):
  """When the session started. recipe.json is written once, at start, so its timestamp is the start time.
  The folder's own mtime changes whenever a file is added or removed, so it is not used."""
  f=p/'recipe.json'
  return f.stat().st_mtime if f.exists() else p.stat().st_ctime
+def finished_worker(p):
+ """True when the worker wrote receipt.json and then its final heartbeat (finished true, same token as worker.json)."""
+ if not ((p/'receipt.json').exists() and (p/'heartbeat').exists() and (p/'worker.json').exists()):return False
+ hb=read_retry(p/'heartbeat');w=read_retry(p/'worker.json')
+ return hb.get('finished') is True and hb.get('token')==w.get('token')
 def state(p):
  """Session status from files only (works after a server restart). The pid decides death, never the heartbeat alone:
  pid running + fresh heartbeat = RUNNING; pid running + stale heartbeat = STALLED (busy, not reported dead) until
- STALL_CAP_S, then FAILED; pid gone = receipt if written, else FAILED worker lost."""
+ STALL_CAP_S, then FAILED; pid gone = receipt if written, else FAILED worker lost. A finished worker (final heartbeat
+ with finished true) has its receipt as final even while its pid still lingers."""
  cancel=(p/'CANCEL').exists()
+ if finished_worker(p):return read(p/'receipt.json')
  if not (p/'worker.json').exists():
   if (p/'receipt.json').exists():return read(p/'receipt.json')
   age=time.time()-started_at(p)

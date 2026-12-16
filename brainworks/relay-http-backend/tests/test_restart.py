@@ -168,7 +168,8 @@ class Env(unittest.TestCase):
 
     def write_worker(self, folder, pid, token="t" * 32, heartbeat_age=0.0, heartbeat_token=None):
         folder.mkdir(parents=True, exist_ok=True)
-        rw.write(folder / "worker.json", {"pid": pid, "token": token, "started": time.time() - heartbeat_age})
+        rw.write(folder / "worker.json", {"pid": pid, "token": token, "started": time.time() - heartbeat_age,
+                                          "created": rw.process_created_epoch(pid)})
         rw.write(folder / "heartbeat", {"token": heartbeat_token or token,
                                         "time": time.time() - heartbeat_age})
 
@@ -376,6 +377,70 @@ class FinishWindow(Env):
         with self.assertRaisesRegex(ValueError, "worker busy"):
             server.start_session("fake", "ack")
         self.assertGreaterEqual(time.monotonic() - t0, 9)
+
+
+class FinishedWorker(Env):
+    """A worker that wrote receipt.json and then a final heartbeat with finished true is done, even if its pid lingers."""
+    def finished_folder(self, pid, token="t" * 32, hb_token=None, hb_age=0.0, finished=True):
+        folder = self.runs / ("e" * 32)
+        self.write_worker(folder, pid, token=token, heartbeat_age=hb_age, heartbeat_token=hb_token)
+        if finished:
+            rw.write(folder / "heartbeat", {"token": hb_token or token, "time": time.time() - hb_age, "finished": True})
+        rw.write(folder / "receipt.json", {"status": "VERIFIED"})
+        return folder
+
+    def test_finished_receipt_with_live_pid_is_final_and_not_busy(self):
+        folder = self.finished_folder(os.getpid())
+        self.assertEqual(server.state(folder)["status"], "VERIFIED")
+        self.assertEqual(server.active_count(), 0)
+
+    def test_immediate_start_succeeds_after_finished_worker_with_live_pid(self):
+        self.finished_folder(os.getpid())
+        started = server.start_session("fake", "ack")
+        self.addCleanup(lambda: kill_tree(self.pid_of(started["session_id"])))
+        self.assertEqual(started["status"], "RUNNING")
+
+    def test_reused_pid_is_not_the_worker(self):
+        """Windows reuses pids: a live pid created after worker.json's start belongs to someone else."""
+        folder = self.runs / ("d" * 32)
+        self.write_worker(folder, os.getpid(), heartbeat_age=0)
+        rw.write(folder / "worker.json", {"pid": os.getpid(), "token": "t" * 32, "started": time.time(),
+                                          "created": rw.process_created_epoch(os.getpid()) - 10_000})
+        rw.write(folder / "receipt.json", {"status": "VERIFIED"})
+        self.assertEqual(server.state(folder)["status"], "VERIFIED")
+        self.assertEqual(server.active_count(), 0)
+
+    def test_receipt_without_finished_flag_and_stale_heartbeat_is_stalled(self):
+        folder = self.finished_folder(os.getpid(), finished=False, hb_age=60)
+        self.assertEqual(server.state(folder)["status"], "STALLED")
+
+    def test_finished_flag_with_other_token_is_not_final(self):
+        folder = self.finished_folder(os.getpid(), hb_token="x" * 32, hb_age=60)
+        self.assertEqual(server.state(folder)["status"], "STALLED")
+
+    def pid_of(self, sid):
+        f = self.runs / sid / "worker.json"
+        deadline = time.monotonic() + 20
+        while not f.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return json.loads(f.read_text(encoding="utf-8"))["pid"]
+
+
+class FinishedHeartbeat(unittest.TestCase):
+    """The worker's last heartbeat carries finished true and nothing rewrites it after the receipt."""
+    def test_finish_writes_flag_and_stops_beats(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        with mock.patch.object(rw, "HEARTBEAT_S", 0.2):
+            stop, thread = rw.start_heartbeat(root, "tok" * 10)
+            rw.write(root / "receipt.json", {"status": "VERIFIED"})
+            rw.finish_heartbeat(root, "tok" * 10, stop, thread)
+            final = json.loads((root / "heartbeat").read_text(encoding="utf-8"))
+            self.assertTrue(final["finished"])
+            self.assertEqual(final["token"], "tok" * 10)
+            time.sleep(0.6)
+            self.assertEqual(json.loads((root / "heartbeat").read_text(encoding="utf-8")), final)
 
 
 class StartedAt(Env):
