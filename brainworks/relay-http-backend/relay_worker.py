@@ -14,6 +14,53 @@ def write(p,obj):
 def read(p):
  return json.loads(p.read_text(encoding='utf-8-sig'))
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+# --- liveness shared by server.py: worker.json (pid + token), heartbeat (token + time), receipt.json ---
+HEARTBEAT_S=5      # worker rewrites heartbeat this often
+STALE_S=20         # heartbeat older than this = worker lost
+START_GRACE_S=60   # a run folder with no worker.json this young is still starting
+DETACHED_PROCESS,CREATE_NEW_PROCESS_GROUP,CREATE_NO_WINDOW,CREATE_BREAKAWAY_FROM_JOB=0x8,0x200,0x08000000,0x01000000
+def pid_alive(pid):
+ """True if the process exists and is still running (Windows: exit code STILL_ACTIVE; no signal sent)."""
+ if os.name!='nt':
+  try:os.kill(int(pid),0)
+  except ProcessLookupError:return False
+  except PermissionError:return True
+  return True
+ import ctypes
+ from ctypes import wintypes
+ k=ctypes.WinDLL('kernel32',use_last_error=True)
+ k.OpenProcess.restype=wintypes.HANDLE;k.OpenProcess.argtypes=(wintypes.DWORD,wintypes.BOOL,wintypes.DWORD)
+ k.GetExitCodeProcess.argtypes=(wintypes.HANDLE,ctypes.POINTER(wintypes.DWORD));k.CloseHandle.argtypes=(wintypes.HANDLE,)
+ h=k.OpenProcess(0x1000,False,int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+ if not h:return ctypes.get_last_error()==5  # access denied means it exists
+ try:
+  code=wintypes.DWORD()
+  if not k.GetExitCodeProcess(h,ctypes.byref(code)):return True
+  return code.value==259  # STILL_ACTIVE
+ finally:k.CloseHandle(h)
+def start_heartbeat(root,token):
+ """Write root/heartbeat now and every HEARTBEAT_S seconds from a daemon thread."""
+ def beat():
+  while True:
+   try:write(root/'heartbeat',{'token':token,'time':time.time()})
+   except OSError:pass
+   time.sleep(HEARTBEAT_S)
+ try:write(root/'heartbeat',{'token':token,'time':time.time()})
+ except OSError:pass
+ threading.Thread(target=beat,daemon=True).start()
+def launch_detached(worker_script,root):
+ """Run worker_script on root as a process the caller does not own: detached, new group, no window, out of any job if allowed.
+ Called by a short-lived launcher process, so the worker's parent is already gone when the server is killed."""
+ cmd=[sys.executable,'-B',str(worker_script),str(root)]
+ with (root/'worker.log').open('ab') as out:
+  kw=dict(cwd=str(root),stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT)
+  if os.name!='nt':
+   subprocess.Popen(cmd,start_new_session=True,**kw);return
+  last=None
+  for flags in (DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW|CREATE_BREAKAWAY_FROM_JOB,DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW):
+   try:subprocess.Popen(cmd,creationflags=flags,**kw);return
+   except OSError as e:last=e  # breakaway refused by a job object: retry without it
+  raise last
 # --- work recipes (kind "work"): shared by server.py (refusals) and the worker ---
 DOM={'coding':('skill_usage','unit','regression'),'animation':('skill_usage','joint_geometry','vision_review','export'),'hearth':('skill_usage','source_identity','diagram_vision','qa','safety_review'),'character_plate':('skill_usage','files','canvas','background','pose_count')}
 LIM={'max_turns':(10,4,40),'bash_timeout_s':(35,10,300),'decision_timeout_s':(300,60,900)}
@@ -316,7 +363,12 @@ def worker(root):
  if recipe.get('owner_review'):receipt['needs_owner_review']=recipe['owner_review']
  write(root/'receipt.json',receipt)
 if __name__=='__main__':
+ if sys.argv[1:2]==['--detach']:  # launcher: start the worker detached, then exit at once
+  launch_detached(Path(sys.argv[2]),Path(sys.argv[3]));raise SystemExit(0)
  root=Path(sys.argv[1]).resolve()
+ token=secrets.token_hex(16)
+ write(root/'worker.json',{'pid':os.getpid(),'token':token,'started':time.time()})
+ start_heartbeat(root,token)
  try:worker(root)
  except Exception as e:
   write(root/'receipt.json',{'status':'FAILED','error':type(e).__name__+': '+str(e)[:500]})

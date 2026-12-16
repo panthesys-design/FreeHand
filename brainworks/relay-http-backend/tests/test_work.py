@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -163,9 +164,13 @@ class Work(unittest.TestCase):
         self.assertTrue(result['ignored_chat_verification'])
 
     def test_only_finished_worker_can_publish(self):
+        # Liveness now comes from the worker's own files (worker.json pid + fresh heartbeat), not PROCS.
         w.write(self.root / 'receipt.json', {'status':'VERIFIED'})
-        with patch.dict(server.PROCS, {self.root.name: Mock(poll=Mock(return_value=None))}):
-            self.assertEqual(server.state(self.root)['status'], 'RUNNING')
+        w.write(self.root / 'worker.json', {'pid': os.getpid(), 'token': 'k' * 32, 'started': 0})
+        w.write(self.root / 'heartbeat', {'token': 'k' * 32, 'time': time.time()})
+        self.assertEqual(server.state(self.root)['status'], 'RUNNING')
+        w.write(self.root / 'heartbeat', {'token': 'k' * 32, 'time': time.time() - 60})
+        self.assertEqual(server.state(self.root)['status'], 'VERIFIED')
 
     def test_changed_test(self):
         self.fix()

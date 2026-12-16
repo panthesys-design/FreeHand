@@ -80,7 +80,10 @@ class Tests(Base):
         self.assertIn("abc", out)
         tool, args = self.sent()
         self.assertEqual(tool, "start_session")
-        self.assertEqual(args, {"recipe_id": "my_recipe", "pe_ack": "ACK1"})
+        # request_id is generated per invocation (new in relay restart work); the PE ack gate is unchanged.
+        self.assertEqual({k: v for k, v in args.items() if k != "request_id"},
+                         {"recipe_id": "my_recipe", "pe_ack": "ACK1"})
+        self.assertRegex(args["request_id"], r"^[A-Za-z0-9_.:-]{1,80}$")
         argv, kw = self.runs[-1]
         self.assertEqual(len(argv), 5)
         self.assertNotIn("shell", kw)
@@ -205,6 +208,34 @@ class Recovery(Base):
         self.next_reply = reply({"session_id": "abc123"})
         self.go("start", "r", "ACK")
         self.assertEqual((self.tmp / relay_chat.LAST_SESSION_FILE).read_text(), "abc123")
+
+    def test_start_generates_and_prints_request_id(self):
+        self.next_reply = reply({"session_id": "abc", "status": "RUNNING"})
+        code, out = self.go("start", "r", "ACK")
+        self.assertEqual(code, 0)
+        _, args = self.sent()
+        self.assertRegex(args["request_id"], r"^[A-Za-z0-9_.:-]{1,80}$")
+        self.assertIn("REQUEST_ID: " + args["request_id"], out)
+        self.assertIn("start r ACK " + args["request_id"], out)
+
+    def test_start_passes_given_request_id(self):
+        self.next_reply = reply({"session_id": "abc", "status": "RUNNING"})
+        code, out = self.go("start", "r", "ACK", "REQ-A")
+        self.assertEqual(code, 0)
+        _, args = self.sent()
+        self.assertEqual(args["request_id"], "REQ-A")
+        self.assertIn("REQUEST_ID: REQ-A", out)
+
+    def test_start_duplicate_is_reported(self):
+        self.next_reply = reply({"session_id": "abc", "status": "VERIFIED", "duplicate": True})
+        code, out = self.go("start", "r", "ACK", "REQ-A")
+        self.assertEqual(code, 0)
+        self.assertIn("DUPLICATE: yes", out)
+        self.assertIn("SESSION: abc", out)
+        self.assertIn("STATUS: VERIFIED", out)
+
+    def test_usage_text_mentions_request_id(self):
+        self.assertIn("[request_id]", relay_chat.HOWTO)
 
     def test_last_via_file(self):
         (self.tmp / relay_chat.LAST_SESSION_FILE).write_text("fromfile")

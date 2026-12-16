@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -20,7 +21,8 @@ OUT = []  # lines destined for OUTPUT_FILE, reset per command
 
 HOWTO = """HOW TO USE THIS RELAY
 These are the owner's PE rules and they govern the work. Run `pe` first and read the output in full.
-Then `recipes`. Then `start <recipe_id> <PE_ACK>`.
+Then `recipes`. Then `start <recipe_id> <PE_ACK> [request_id]`.
+If the request_id is omitted one is generated and printed as REQUEST_ID. If unsure whether a start went through, run the same start again with that REQUEST_ID: it returns the existing session (DUPLICATE: yes) instead of starting new work.
 Loop: `pending <session_id>` (or `wait <session_id> [seconds]` to poll until it changes), then `cmd <session_id> <request_id> <command_id>` or
 `final <session_id> <request_id> <text...>`, always with the real request id from `pending`.
 Finish with `receipt <session_id>` and report only what the receipt shows.
@@ -166,8 +168,14 @@ def stop_reason(obj):
         return "ORPHANED_AFTER_SERVER_RESTART"
     if status == "RUNNING" and obj.get("cancel_requested"):  # server.py:32
         return "CANCEL_REQUESTED"
-    if status == "FAILED" and obj.get("error") == "worker exited without receipt":  # server.py:31
+    if status == "FAILED" and obj.get("error") == "worker exited without receipt":  # older server output
         return "WORKER_EXITED_WITHOUT_RECEIPT"
+    if status == "FAILED" and str(obj.get("error", "")).startswith("worker lost"):  # server.py worker_live
+        return "WORKER_LOST"
+    if status == "FAILED" and str(obj.get("error", "")).startswith("worker never started"):  # server.py state()
+        return "WORKER_NEVER_STARTED"
+    if status == "FAILED" and str(obj.get("error", "")).startswith("worker did not start"):  # server.py launch_worker
+        return "WORKER_DID_NOT_START"
     if status == "CANCELLED":  # receipt written by relay_worker.py:87
         return "CANCELLED"
     if status in ("VERIFIED", "ACCEPTED_PENDING_OWNER_REVIEW", "RUNNING", "STARTING", "EXECUTING",
@@ -250,6 +258,8 @@ def selfcheck():
 
 
 def stop_server():
+    # Stops only the recorded server tree. Workers are started detached (server.py launch_worker),
+    # so they are not in this tree and keep running; a restarted server finds them from their run folders.
     pid_path = BASE / PID_FILE
     if not pid_path.is_file():
         emit("no recorded server pid; nothing to stop")
@@ -295,9 +305,18 @@ def run(argv):
             if rec.get("done_when"):
                 emit("  done_when: " + rec["done_when"])
     elif cmd == "start":
-        r = call_tool("start_session", {"recipe_id": rest[0], "pe_ack": rest[1]})
+        rid = rest[2] if len(rest) > 2 else secrets.token_hex(8)
+        r = call_tool("start_session", {"recipe_id": rest[0], "pe_ack": rest[1], "request_id": rid})
         (BASE / LAST_SESSION_FILE).write_text(r["session_id"], encoding="utf-8")
         emit("SESSION: %s" % r["session_id"])
+        emit("REQUEST_ID: %s" % rid)
+        if r.get("duplicate"):
+            emit("DUPLICATE: yes (same recipe and request id; nothing new was started)")
+        emit("STATUS: %s" % r.get("status"))
+        reason = stop_reason(r)
+        if reason:
+            emit("STOP_REASON: " + reason)
+        emit("If unsure whether this start went through, run: start %s %s %s" % (rest[0], rest[1], rid))
     elif cmd == "last":
         sid, source = last_session()
         emit("SESSION: %s\nSOURCE: %s" % (sid, source))
