@@ -1,6 +1,7 @@
 """Security hardening, proxy fallback, locks, hooks, doctor, gc, catalog sync & persistent MCP."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import shlex
@@ -16,9 +17,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
 from fakes import FakeResponses, call, make_session, say, transcript
-from freehand import cli, hooks, mcp, server, session, stats
+from freehand import cli, hooks, mcp, server, session, stats, ui
 from freehand.runtime import agent as runtime
 from freehand.runtime import shellenv, wsclient
 from freehand.snapshots import Snapshots
@@ -101,6 +103,26 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="background processes behave differently under cmd.exe")
+def test_a_headless_run_tells_its_hooks_the_folder_the_session_works_in(tmp_path):
+    """`freehand -p` read the folder before the session's config was loaded, so every hook was told /app."""
+    log_file = tmp_path / "hook.log"
+    script = tmp_path / "pre.py"
+    script.write_text(f"import sys\nopen({str(log_file)!r}, 'a').write(sys.stdin.read())\n")
+    session.save_setting("hooks", {"pre_bash": [f"{sys.executable} {script}"]})
+    work = tmp_path / "project"
+    work.mkdir()
+    srv = FakeResponses([[call("bash", 1, command="pwd")], [say("done")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        d = session.create(work, interactive=False)
+        (d / "task.md").write_text("Say where you are.\n")
+        rc, _ = ui.run_headless(d, console=Console(file=io.StringIO(), force_terminal=False))
+    finally:
+        srv.close()
+    assert rc == 0
+    assert [json.loads(line)["cwd"] for line in log_file.read_text().splitlines()] == [str(work)]
+
+
 def test_a_pre_bash_hook_that_starts_a_background_process_returns_at_once(tmp_path, monkeypatch):
     pid_file = tmp_path / "hook.pid"
     monkeypatch.setattr(hooks, "configured",

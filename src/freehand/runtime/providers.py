@@ -718,6 +718,9 @@ def _chat_effort(effort: Any, host: str, slug: str) -> dict[str, Any]:
         if slug.startswith(("qwen3.8", "qwen4")):
             qwen_out["reasoning_effort"] = eff
         return qwen_out
+    if host.endswith("meta.ai"):
+        # Meta Model API (Muse): reasoning_effort is a top-level field; Meta lists no "none"/"off", so send nothing.
+        return {} if off else {"reasoning_effort": eff}
     if host.endswith("mistral.ai") or slug.startswith(("mistral-large-4", "mistral-medium-26", "mistral-medium-3")):
         if slug.startswith("mistral-large-4"):
             return {} if off else {"reasoning_effort": eff}

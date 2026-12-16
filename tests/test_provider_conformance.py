@@ -209,3 +209,23 @@ def test_deepseek_native_and_gateway_effort_protocols_are_unchanged(effort):
     body = providers.Chat().body(_dummy_agent(model, "https://openrouter.ai/api/v1", effort=effort))
     assert body["reasoning"] == {"effort": effort}
     assert "thinking" not in body and "reasoning_effort" not in body
+
+
+@pytest.mark.parametrize("model", ["muse-spark-1.3", "muse-spark-1.2", "muse-wonder-1.0"])
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max", "off", "none", None])
+def test_meta_model_api_sends_reasoning_effort_as_a_top_level_field(model, effort):
+    body = providers.Chat().body(_dummy_agent(model, "https://api.meta.ai/v1", effort=effort))
+    if effort in ("off", "none", None):
+        assert "reasoning_effort" not in body
+    else:
+        assert body["reasoning_effort"] == effort
+    assert "reasoning" not in body and "thinking" not in body
+    assert body["model"] == model
+
+
+def test_meta_model_api_effort_does_not_leak_to_other_hosts_and_extra_wins():
+    assert "reasoning_effort" not in providers.Chat().body(_dummy_agent("muse-spark-1.3", "https://proxy.example/v1",
+                                                                       effort="high"))
+    agent = _dummy_agent("muse-spark-1.3", "https://api.meta.ai/v1", effort="high")
+    agent.cfg["request_extra"] = {"reasoning_effort": "low"}
+    assert providers.Chat().body(agent)["reasoning_effort"] == "low"

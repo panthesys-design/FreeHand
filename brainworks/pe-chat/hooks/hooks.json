@@ -1,0 +1,66 @@
+{
+  "description": "Brainworks PE host adapter/interceptor for Codex and ChatGPT Work; persistent state belongs to Sentinel/Hub.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/session_start.mjs\"",
+            "statusMessage": "Loading PE control layer",
+            "additionalContextLimit": 0
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/user_prompt_submit.mjs\"",
+            "statusMessage": "Loading PE host guard",
+            "additionalContextLimit": 4000
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/pre_tool_use.mjs\"",
+            "statusMessage": "PE action check"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/post_tool_use.mjs\"",
+            "statusMessage": "PE evidence check",
+            "additionalContextLimit": 1000
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/stop_guard.mjs\"",
+            "statusMessage": "PE host-state check"
+          }
+        ]
+      }
+    ]
+  }
+}

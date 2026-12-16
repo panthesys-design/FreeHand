@@ -80,6 +80,11 @@ def fwd(p: object) -> str:
     return str(p).replace("\\", "/")
 
 
+def shell_word(p: str) -> str:
+    """*p* as one word for bash and for cmd.exe alike: double-quoted only when it holds a space."""
+    return f'"{p}"' if any(c.isspace() for c in p) else p
+
+
 def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -109,7 +114,7 @@ def load_policy() -> dict:
 
 
 def state_dir(session: str, cwd: str) -> Path:
-    key = sha(f"{session}\0{os.path.realpath(cwd)}")[:16]
+    key = sha(f"{session}\0{os.path.normcase(os.path.realpath(cwd))}")[:16]
     return state_root() / key
 
 
@@ -314,7 +319,7 @@ def gate_forms(pol: dict, cmd: str) -> str | None:
 
 
 def protected_needles(pol: dict) -> list:
-    needles = [fwd(gate_home()), fwd(state_root()), fwd(pol["gate_cmd"].split()[-1]), fwd(freehand_home() / "config.json"),
+    needles = [fwd(gate_home()), fwd(state_root()), fwd(freehand_home() / "config.json"),
                ".freehand-gate", ".freehand/config", fwd(pol.get("script", ""))]
     return [n.lower() for n in needles if n]
 
@@ -461,7 +466,8 @@ def cmd_draft(_: argparse.Namespace) -> int:
 def run_check(cmd: str, cwd: str, timeout: int) -> dict:
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout, errors="replace")
+        p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=timeout)
         rc, out = p.returncode, (p.stdout or "") + (p.stderr or "")
     except subprocess.TimeoutExpired:
         rc, out = 124, f"timed out after {timeout}s"
@@ -535,7 +541,7 @@ def cmd_init(a: argparse.Namespace) -> int:
         doctrine.append({"path": full, "sha256": sha(Path(full).read_bytes())})
     pol = {"schema": 1, "checks": checks, "protect": [x.rstrip("/") for x in a.protect or []],
            "doctrine": doctrine, "check_timeout": a.check_timeout, "script": fwd(script),
-           "script_sha256": sha(Path(script).read_bytes()), "gate_cmd": f'{py} {fwd(script)}'}
+           "script_sha256": sha(Path(script).read_bytes()), "gate_cmd": f"{shell_word(py)} {shell_word(fwd(script))}"}
     pol["policy_sha256"] = sha(json.dumps({k: v for k, v in pol.items() if k != "policy_sha256"}, sort_keys=True))
     gate_home().mkdir(parents=True, exist_ok=True)
     write_json(gate_home() / "policy.json", pol)
@@ -614,6 +620,9 @@ def cmd_reset(a: argparse.Namespace) -> int:
 
 
 def main(argv: list | None = None) -> int:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):      # Freehand reads and writes UTF-8; Windows defaults to ANSI
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(prog="taskgate", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("hook", cmd_hook), ("draft", cmd_draft), ("done", cmd_done), ("status", cmd_status),

@@ -1,0 +1,5 @@
+# Files whose bytes are pinned by sha256 in recipes must reach the PC exactly as committed (LF, no conversion).
+fixtures/** -text
+skills/** -text
+owner_check.py -text
+recipes/*.json -text

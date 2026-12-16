@@ -1,0 +1,205 @@
+import json,os,sys,time,shutil,hashlib,threading,secrets,re
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import subprocess
+BASE=Path(__file__).resolve().parent
+CFG=json.loads((BASE/'machine.json').read_text(encoding='utf-8-sig'))
+FREE=Path(CFG['freehand_root'])
+GIT=Path(CFG['git_bash_dir'])
+def write(p,obj):
+ t=p.with_name(p.name+'.'+secrets.token_hex(6)+'.tmp')
+ t.write_text(json.dumps(obj,indent=2,ensure_ascii=True),encoding='utf-8')
+ os.replace(t,p)
+def read(p):
+ return json.loads(p.read_text(encoding='utf-8-sig'))
+def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+# --- work recipes (kind "work"): shared by server.py (refusals) and the worker ---
+DOM={'coding':('skill_usage','unit','regression'),'animation':('skill_usage','joint_geometry','vision_review','export'),'hearth':('skill_usage','source_identity','diagram_vision','qa','safety_review')}
+LIM={'max_turns':(10,40),'bash_timeout_s':(35,300),'decision_timeout_s':(300,900)}
+SAFE=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*')
+def limits(r):
+ l=r.get('limits') or {};return {k:min(int(l.get(k,d)),c) for k,(d,c) in LIM.items()}
+def rel_bad(x,root):
+ # None when x is a plain relative path (no drive, no backslash, no .. parts) that stays under root
+ if not isinstance(x,str) or not x or '\\' in x or ':' in x or x.startswith('/') or any(t in ('','.','..') for t in x.split('/')):return 'is not a plain relative path'
+ try:(root/x).resolve().relative_to(root.resolve())
+ except ValueError:return 'resolves outside its folder'
+ return None
+def toks(c):return {t.lower()[2:] if t.startswith('./') else t.lower() for t in re.split(r'[\s;&|<>()\'"=]+',c) if t}
+def recipe_problem(r,base):
+ """First reason this recipe must be refused (CODE: text), or None. Applies to every recipe."""
+ W=base/'runs'/'_check'/'work';kind=r.get('kind','check');ts=r.get('trusted_script')
+ if kind not in ('check','work'):return 'RECIPE_KIND_INVALID: kind must be "check" or "work"'
+ for i,s in enumerate(r.get('sources',[])):
+  for k,root in (('destination',W),('relay_relative',base)):
+   if k in s and rel_bad(s[k],root):return f'UNSAFE_PATH: sources[{i}].{k} {rel_bad(s[k],root)}'
+ if ts:
+  for k,root in (('destination',W),('file',base)):
+   if rel_bad(ts.get(k),root):return f'UNSAFE_PATH: trusted_script.{k} {rel_bad(ts.get(k),root)}'
+ l=r.get('limits')
+ if l is not None and (not isinstance(l,dict) or set(l)-set(LIM) or any(type(v) is not int or v<1 for v in l.values())):return 'LIMITS_INVALID: limits may hold only positive integers for '+', '.join(LIM)
+ if 'done_when' in r and not isinstance(r['done_when'],str):return 'DONE_WHEN_INVALID: done_when must be a string'
+ s=r.get('skill')
+ if s is not None:
+  if not isinstance(s,dict) or not isinstance(s.get('sha256'),str):return 'SKILL_INVALID: skill needs file and sha256'
+  if rel_bad(s.get('file'),base):return f'UNSAFE_PATH: skill.file {rel_bad(s.get("file"),base)}'
+  if not (base/s['file']).is_file():return 'SKILL_FILE_MISSING: '+s['file']
+  if sha(base/s['file'])!=s['sha256'].lower():return 'SKILL_HASH_MISMATCH: '+s['file']
+ if kind=='check':
+  return 'CHECK_RECIPE_HAS_WORK_FIELDS: editable/checks need kind "work"' if 'editable' in r or 'checks' in r else None
+ d=r.get('domain')
+ if d not in DOM:return 'WORK_DOMAIN_MISSING: a work recipe needs domain '+'/'.join(DOM)
+ cs=r.get('checks')
+ if not isinstance(cs,list) or any(not isinstance(c,dict) or not isinstance(c.get('id'),str) or not isinstance(c.get('command'),str) or not c['command'].strip() for c in cs):return 'WORK_CHECKS_WRONG: checks must be a list of {id,command}'
+ ids=[c['id'] for c in cs]
+ if sorted(ids)!=sorted(DOM[d]):return f'WORK_CHECKS_WRONG: domain {d} needs exactly {list(DOM[d])}; missing {[i for i in DOM[d] if i not in ids]}; unexpected or repeated {sorted(set(i for i in ids if i not in DOM[d] or ids.count(i)>1))}'
+ if not ts:return 'WORK_TRUSTED_SCRIPT_MISSING: a work recipe needs a trusted_script for its checks'
+ ed=r.get('editable',[])
+ if not isinstance(ed,list) or any(not isinstance(e,str) for e in ed):return 'EDITABLE_INVALID: editable must be a list of paths'
+ off={ts['destination'].lower(),'verification.json'}.union(*(toks(c['command']) for c in cs))
+ for e in ed:
+  if not SAFE.fullmatch(e) or rel_bad(e,W):return f'UNSAFE_PATH: editable {e!r} is not a plain relative path of letters, digits, _ . - and /'
+  if e.lower() in off:return f'EDITABLE_COLLISION: {e} is the trusted script, an owner check input or the verification file'
+ return None
+def do_write(work,recipe,decision):
+ """Write the chat's text into an editable file under work/ only; returns the one-off command that shows the real effect."""
+ fid=decision.get('file_id');txt=decision.get('text')
+ if not isinstance(fid,str) or fid not in recipe.get('editable',[]) or not isinstance(txt,str) or not 0<len(txt)<=60000:raise ValueError('write not allowed')
+ q=(work/fid).resolve();q.relative_to(work.resolve())
+ if q.exists() and not q.is_file():raise ValueError('write target is not a file')
+ q.parent.mkdir(parents=True,exist_ok=True)
+ q.write_bytes(txt.replace('\r\n','\n').replace('\r','\n').encode('utf-8'))
+ return f"sha256sum -- '{fid}' && wc -c -- '{fid}'"
+def pending_extra(recipe,n):
+ x={}
+ if recipe.get('done_when'):x['done_when']=recipe['done_when']
+ if 'editable' in recipe:x['editable']=recipe['editable']
+ if recipe.get('skill'):
+  k=recipe['skill'];x['skill']={'sha256':k['sha256']}
+  if n==1:x['skill']['text']=(BASE/k['file']).read_bytes().decode('utf-8')
+ return x
+def rm(q):
+ if q.is_dir() and not q.is_symlink():shutil.rmtree(q)
+ elif q.exists() or q.is_symlink():q.unlink()
+def run_sh(cmd,cwd,timeout,outf):
+ b=shutil.which('bash') or shutil.which('sh') or 'bash'
+ with open(outf,'wb') as f:
+  p=subprocess.Popen([b,'-lc',cmd],cwd=cwd,stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,start_new_session=os.name!='nt')
+  try:rc=p.wait(timeout=timeout);late=False
+  except subprocess.TimeoutExpired:
+   if os.name=='nt':subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True)
+   else:
+    try:os.killpg(p.pid,9)
+    except OSError:pass
+   p.wait();rc=None;late=True
+ return rc,Path(outf).read_bytes()[-2000:].decode('utf-8','replace'),late
+def finish_work(recipe,root,work,L,run=True):
+ """Owner verification of a work recipe, after the agent ended. Writes work/verification.json; anything the chat wrote there is discarded first."""
+ art=work/'verification.json';forged=art.exists() or art.is_symlink();rm(art)
+ ed=set(recipe.get('editable',[]));ts=recipe['trusted_script'];req=DOM[recipe['domain']]
+ def altered():return [s['destination'] for s in recipe['sources'] if s['destination'] not in ed and not ((work/s['destination']).is_file() and sha(work/s['destination'])==s['sha256'])]
+ changed=altered();res={'schema':'work-recipe-v1','domain':recipe['domain'],'checks':[],'trusted_script_ok':True,'ignored_chat_verification':forged}
+ for c in recipe['checks'] if run else []:
+  rm(work/ts['destination']);shutil.copy2(BASE/ts['file'],work/ts['destination'])
+  if sha(work/ts['destination'])!=ts['sha256']:res['trusted_script_ok']=False;break
+  rc,tail,late=run_sh(c['command'],work,L['bash_timeout_s'],root/('check-'+c['id']+'.out'))
+  res['checks'].append({'id':c['id'],'command':c['command'],'exit_code':rc,'timed_out':late,'output_tail':tail})
+ changed+=[x for x in altered() if x not in changed]
+ res['failed_checks']=[c['id'] for c in res['checks'] if c['exit_code']!=0]
+ res['missing_checks']=[i for i in req if i not in {c['id'] for c in res['checks']}]
+ res['changed_sources']=changed
+ res['verified']=bool(run and res['trusted_script_ok'] and not res['failed_checks'] and not res['missing_checks'] and not changed)
+ write(art,res);return res
+def worker(root):
+ recipe=read(root/'recipe.json')
+ why=recipe_problem(recipe,BASE)
+ if why:raise ValueError('recipe refused: '+why)
+ L=limits(recipe)
+ work=root/'work';work.mkdir()
+ sources=recipe['sources']
+ for s in sources:
+  if 'relay_relative' in s:s['source']=str(BASE/s['relay_relative'])
+ for s in sources:
+  p=FREE/s['runtime_relative'] if 'runtime_relative' in s else Path(s['source'])
+  if not p.is_file() or sha(p)!=s['sha256']:raise ValueError('approved input hash mismatch')
+  q=work/s['destination'];q.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(p,q)
+  if sha(q)!=s['sha256']:raise ValueError('copy hash mismatch')
+ if recipe.get('trusted_script'):
+  s=recipe['trusted_script'];p=BASE/s['file']
+  if sha(p)!=s['sha256']:raise ValueError('trusted script changed')
+  shutil.copy2(p,work/s['destination'])
+  if recipe.get('kind')=='work':(work/s['destination']).unlink()  # owner script is copied fresh at check time, never visible to the chat's code
+ cmd={c['id']:c['command'] for c in recipe['commands']}
+ allowed=frozenset(cmd.values())
+ allowed=set(allowed)
+ secret=secrets.token_hex(24)
+ bridge=root/'bridge';bridge.mkdir()
+ cancel=root/'CANCEL'
+ class H(BaseHTTPRequestHandler):
+  def log_message(self,*a):pass
+  def do_POST(self):
+   if self.path!=f'/{secret}/v1/responses':self.send_error(404);return
+   if cancel.exists():self.send_error(409,'cancelled');return
+   nbytes=int(self.headers.get('Content-Length',0))
+   if not 0<nbytes<=2_000_000:self.send_error(413);return
+   body=json.loads(self.rfile.read(nbytes))
+   n=len(list(bridge.glob('request-*.json')))+1
+   write(bridge/f'request-{n}.json',body)
+   # Expose only task, tool results and prior model messages, not full raw provider metadata.
+   visible=[]
+   for it in body.get('input',[]):
+    if it.get('type')=='function_call_output':
+     visible.append({'type':'tool_result','call_id':it.get('call_id'),'output':str(it.get('output',''))[:24000]})
+    elif it.get('type')=='function_call':
+     visible.append({'type':'prior_call','call_id':it.get('call_id'),'name':it.get('name'),'arguments':it.get('arguments')})
+   write(root/'pending.json',{'request_id':n,'task':recipe['task'],'available_commands':recipe['commands'],'recent_results':visible[-10:],**pending_extra(recipe,n)})
+   response=bridge/f'response-{n}.json'
+   end=time.monotonic()+L['decision_timeout_s']
+   while not response.exists() and not cancel.exists() and time.monotonic()<end:time.sleep(.1)
+   if cancel.exists() or not response.exists():
+    self.send_error(409 if cancel.exists() else 504,'cancelled' if cancel.exists() else 'decision timeout');return
+   decision=read(response)
+   if decision['kind']=='command':
+    command=cmd.get(decision['command_id'])
+    if command is None:self.send_error(400);return
+    output=[{'type':'function_call','id':f'fc{n}','call_id':f'call{n}','name':'bash','arguments':json.dumps({'command':command,'description':decision.get('description','Approved recipe command')[:200]})}]
+   elif decision['kind']=='write':
+    try:command=do_write(work,recipe,decision)
+    except (ValueError,OSError):self.send_error(400);return
+    allowed.add(command)
+    output=[{'type':'function_call','id':f'fc{n}','call_id':f'call{n}','name':'bash','arguments':json.dumps({'command':command,'description':'Show the real effect of the write'})}]
+   else:
+    output=[{'type':'message','id':f'msg{n}','role':'assistant','status':'completed','content':[{'type':'output_text','text':decision['text'],'annotations':[]}]}]
+   data=json.dumps({'id':f'relay-{n}','status':'completed','model':'current-chat-relay','output':output,'usage':{'input_tokens':0,'output_tokens':0}}).encode()
+   self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+ server=ThreadingHTTPServer(('127.0.0.1',0),H)
+ threading.Thread(target=server.serve_forever,daemon=True).start()
+ sys.path.insert(0,str(FREE/'tests'))
+ from fakes import make_session,load_runtime
+ h=make_session(root,f'http://127.0.0.1:{server.server_port}/{secret}/v1',provider='openai-responses',auth='none',api_key_env=None,model='current-chat-relay',stream=False,max_turns=L['max_turns'],request_max_retries=0,stream_max_retries=0,unbounded_connection_retries=False,retry_budget_s=L['decision_timeout_s']+20,stream_idle_timeout_ms=(L['decision_timeout_s']+30)*1000,bash_timeout_s=L['bash_timeout_s'],pricing_per_token=None,shell_environment_policy={'inherit':'core','ignore_default_excludes':False})
+ (h/'task.md').write_text(recipe['task'],encoding='utf-8')
+ os.environ['PATH']=str(Path(sys.executable).parent)+';'+str(GIT)+';'+os.environ.get('PATH','')
+ mod=load_runtime(h);a=mod.Agent(h)
+ a.pre_bash_hook=lambda command:None if command.strip() in allowed and not cancel.exists() else 'Not an approved recipe command or cancelled.'
+ t=time.monotonic()
+ try:
+  rc=a.run()
+  meta={k:a.meta.get(k) for k in ('status','model_calls','bash_calls','finish_summary')}
+ except Exception as e:
+  rc=99;meta={'error':type(e).__name__+': '+str(e)[:300]}
+ finally:
+  server.shutdown();server.server_close()
+ if recipe.get('kind')=='work':finish_work(recipe,root,work,L,run=not cancel.exists())
+ unchanged=all(sha(FREE/s['runtime_relative'] if 'runtime_relative' in s else Path(s['source']))==s['sha256'] for s in sources)
+ artifact=work/'verification.json'
+ result=read(artifact) if artifact.is_file() else None
+ # A model final message alone cannot prove successful completion.
+ verified=bool(rc==0 and unchanged and isinstance(result,dict) and result.get('verified') is True)
+ write(root/'receipt.json',{'status':'CANCELLED' if cancel.exists() else 'VERIFIED' if verified else 'INCOMPLETE','runtime_exit':rc,'source_unchanged':unchanged,'runtime':meta,'wall_seconds':round(time.monotonic()-t,3),'verification':result,'inference_metering':'unavailable in current-chat relay','recipe':recipe['id'],'artifacts':[{ 'name':p.name,'sha256':sha(p)} for p in [artifact] if p.is_file()]})
+if __name__=='__main__':
+ root=Path(sys.argv[1]).resolve()
+ try:worker(root)
+ except Exception as e:
+  write(root/'receipt.json',{'status':'FAILED','error':type(e).__name__+': '+str(e)[:500]})
+  raise
+

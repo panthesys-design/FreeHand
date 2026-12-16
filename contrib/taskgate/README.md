@@ -67,3 +67,33 @@ switch off their own judge. Changes to hooks now take effect in the next session
 - A gated session that sets `--check` to something weak gets a weak PASS: protect the tests and check scripts with
   `--protect`.
 - Needs a frontier model to work well; the gate adds turns (a refused first command, a draft, `done`).
+
+## Using it with Meta's Muse models
+
+The gate sits on Freehand's `pre_bash` hook, so it does not care which model is behind Freehand. Meta's Model API
+serves Chat Completions at `https://api.meta.ai/v1` (its docs; keys come from dev.meta.ai), which Freehand's
+`openai-chat` provider speaks:
+
+```bash
+export MODEL_API_KEY=...                      # from dev.meta.ai
+python contrib/taskgate/taskgate.py launch -- \
+  freehand --provider openai-chat --api-base https://api.meta.ai/v1 --model muse-spark-1.3 \
+           --api-key-env MODEL_API_KEY
+```
+
+- Keep the key out of the model's own commands: in `~/.freehand/config.json` set
+  `"shell_environment_policy": {"ignore_default_excludes": false}` (drops `*KEY*`, `*SECRET*`, `*TOKEN*`). Otherwise
+  every command it runs inherits `MODEL_API_KEY`.
+- `reasoning_effort` is sent to `api.meta.ai` as a top-level field (Freehand's `_chat_effort`; it sent nothing before).
+  Freehand's catalog lists low to xhigh for `muse-spark-1.1`/`1.2` and low to max for `muse-spark-1.3`.
+- Meta's price table has a `-contributor` variant of each Muse Spark model, listed as "used to improve our
+  products", at a lower price. Use the plain model id for code you do not want used that way.
+- Meta says Muse Spark is in public preview for US developers. Seen here: an unauthenticated POST to
+  `/v1/chat/completions`, `/v1/responses`, `/v1/messages` and `/v1/models` each answered 401. Not seen here: a real
+  Muse reply, tool-call behaviour, or how well Muse follows the spec template (no key in the build session).
+- Muse Code (Meta's own terminal agent) documents `PreToolUse` hooks, but the pages I could read do not give the hook's
+  input format or exit-code rules, so the gate is not ported to it. Do not assume it works there.
+
+On Windows the hook command and `--check` commands run through `cmd.exe` (Freehand uses `shell=True`), while the model's
+commands need `bash`, which Freehand does not yet run without WSL2. See `contrib/harness2/README.md`, Windows.
+Not run there.

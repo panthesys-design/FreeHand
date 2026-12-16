@@ -3241,6 +3241,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
     agent = Agent(session_dir)
     agent.log_to_stderr = False
+    noted = len(agent.notes)
+    agent.load_config()         # until then cfg is the built-in default, and hooks were told the workdir is /app
+    del agent.notes[noted:]     # run() and start() load it again and say so themselves if it cannot be read
     workdir = Path(agent.cfg.get("workdir") or Path.cwd())
     hooks.attach(agent, session_dir, workdir)
     renderer: Any = (JsonEvents(json_out) if json_out is not None else

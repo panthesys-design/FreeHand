@@ -1,0 +1,40 @@
+{
+  "id": "harness2-guarded-check",
+  "task": "Run the approved commands in this order: pins, governed, followthrough, adapter_1, adapter_2, adapter_3, read_receipt. Report only what the command outputs and the receipt show; if any step fails, say which.",
+  "sources": [],
+  "trusted_script": {
+    "file": "verify_harness2.py",
+    "destination": "verify_harness2.py",
+    "sha256": "80a72edbf03e3f77a6563858e3f9ecbc3183b3fa256617872d2e277382286697"
+  },
+  "commands": [
+    {
+      "id": "pins",
+      "command": "python -B verify_harness2.py pins"
+    },
+    {
+      "id": "governed",
+      "command": "python -B verify_harness2.py governed"
+    },
+    {
+      "id": "followthrough",
+      "command": "python -B verify_harness2.py followthrough"
+    },
+    {
+      "id": "adapter_1",
+      "command": "python -B verify_harness2.py adapter_1"
+    },
+    {
+      "id": "adapter_2",
+      "command": "python -B verify_harness2.py adapter_2"
+    },
+    {
+      "id": "adapter_3",
+      "command": "python -B verify_harness2.py adapter_3"
+    },
+    {
+      "id": "read_receipt",
+      "command": "cat verification.json"
+    }
+  ]
+}
