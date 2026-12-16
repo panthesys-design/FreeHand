@@ -38,6 +38,29 @@ while not (root / "FINISH").exists():
 write(root / "receipt.json", {"status": "VERIFIED", "runtime_exit": 0})
 '''
 
+# Writes its receipt at once, then lingers LINGER seconds with a live pid (the window after a finished run).
+FAKE_LINGER = r'''
+import json, os, secrets, sys, threading, time
+from pathlib import Path
+root = Path(sys.argv[1])
+def write(p, obj):
+    t = p.with_name(p.name + "." + secrets.token_hex(6) + ".tmp")
+    t.write_text(json.dumps(obj), encoding="utf-8")
+    os.replace(t, p)
+token = secrets.token_hex(16)
+write(root / "worker.json", {"pid": os.getpid(), "token": token, "started": time.time()})
+def beat():
+    while True:
+        try:
+            write(root / "heartbeat", {"token": token, "time": time.time()})
+        except OSError:
+            pass
+        time.sleep(0.5)
+threading.Thread(target=beat, daemon=True).start()
+write(root / "receipt.json", {"status": "VERIFIED", "runtime_exit": 0})
+time.sleep(LINGER)
+'''
+
 HOST = r'''
 import sys, time
 from pathlib import Path
@@ -155,9 +178,10 @@ class Liveness(Env):
     def test_no_worker_json_is_running_inside_grace_then_failed(self):
         folder = self.runs / ("f" * 32)
         folder.mkdir()
+        rw.write(folder / "recipe.json", {"id": "fake"})  # the start time is recipe.json's
         self.assertEqual(server.state(folder)["status"], "RUNNING")
         old = time.time() - 600
-        os.utime(folder, (old, old))
+        os.utime(folder / "recipe.json", (old, old))
         st = server.state(folder)
         self.assertEqual(st["status"], "FAILED")
         self.assertIn("worker never started", st["error"])
@@ -268,6 +292,64 @@ class Stall(Env):
         self.assertTrue(res["accepted"])
         self.assertIn("not terminated", res["worker"])
         self.assertIsNone(child.poll())
+
+
+class FinishWindow(Env):
+    """A finished worker that is still alive for a moment must not make the next start look busy."""
+    def linger_script(self, seconds):
+        path = self.tmp / ("linger_%d.py" % seconds)
+        path.write_text(FAKE_LINGER.replace("LINGER", str(seconds)), encoding="utf-8")
+        server.WORKER_SCRIPT = path
+        return path
+
+    def wait_receipt(self, sid):
+        deadline = time.monotonic() + 20
+        while not (self.runs / sid / "receipt.json").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue((self.runs / sid / "receipt.json").exists())
+
+    def pid_of(self, sid):
+        f = self.runs / sid / "worker.json"
+        deadline = time.monotonic() + 20
+        while not f.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return json.loads(f.read_text(encoding="utf-8"))["pid"]
+
+    def test_start_waits_for_a_lingering_finished_worker(self):
+        self.linger_script(2)
+        first = server.start_session("fake", "ack")["session_id"]
+        self.addCleanup(lambda: kill_tree(self.pid_of(first)))
+        self.wait_receipt(first)
+        t0 = time.monotonic()
+        second = server.start_session("fake", "ack")
+        self.addCleanup(lambda: kill_tree(self.pid_of(second["session_id"])))
+        self.assertEqual(second["status"], "RUNNING")
+        self.assertFalse(pid_alive(self.pid_of(first)))
+        self.assertLess(time.monotonic() - t0, 10)
+
+    def test_start_refused_when_finished_worker_lingers_past_the_wait(self):
+        self.linger_script(30)
+        first = server.start_session("fake", "ack")["session_id"]
+        self.addCleanup(lambda: kill_tree(self.pid_of(first)))
+        self.wait_receipt(first)
+        t0 = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "worker busy"):
+            server.start_session("fake", "ack")
+        self.assertGreaterEqual(time.monotonic() - t0, 9)
+
+
+class StartedAt(Env):
+    def test_old_recipe_with_fresh_folder_mtime_is_not_starting(self):
+        folder = self.runs / ("4" * 32)
+        folder.mkdir()
+        rw.write(folder / "recipe.json", {"id": "fake"})
+        old = time.time() - 600
+        os.utime(folder / "recipe.json", (old, old))
+        rw.write(folder / "touched.json", {})  # folder mtime is now fresh
+        st = server.state(folder)
+        self.assertEqual(st["status"], "FAILED", st)
+        self.assertIn("worker never started", st["error"])
+        self.assertEqual(server.active_count(), 0)
 
 
 class Heartbeat(unittest.TestCase):

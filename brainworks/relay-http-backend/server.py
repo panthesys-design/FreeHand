@@ -3,6 +3,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from relay_worker import write,read,sha,recipe_problem,pid_alive,START_GRACE_S,STALE_S
+FINISH_WAIT_S=10  # a start waits this long for a finished worker (receipt written, pid still exiting) before refusing busy
 STALL_CAP_S=1200  # longer than the 900 s decision-timeout cap: a live pid this stale is treated as unrelated
 BASE=Path(__file__).resolve().parent
 RUNS=BASE/'runs';RUNS.mkdir(exist_ok=True)
@@ -40,6 +41,11 @@ def worker_status(p):
  w=read_retry(p/'worker.json');hb=read_retry(p/'heartbeat') if (p/'heartbeat').exists() else {}
  last=float(hb['time']) if hb.get('token')==w.get('token') and 'time' in hb else float(w.get('started',0))
  return pid_alive(w['pid']),time.time()-last,int(w['pid'])
+def started_at(p):
+ """When the session started. recipe.json is written once, at start, so its timestamp is the start time.
+ The folder's own mtime changes whenever a file is added or removed, so it is not used."""
+ f=p/'recipe.json'
+ return f.stat().st_mtime if f.exists() else p.stat().st_ctime
 def state(p):
  """Session status from files only (works after a server restart). The pid decides death, never the heartbeat alone:
  pid running + fresh heartbeat = RUNNING; pid running + stale heartbeat = STALLED (busy, not reported dead) until
@@ -47,7 +53,7 @@ def state(p):
  cancel=(p/'CANCEL').exists()
  if not (p/'worker.json').exists():
   if (p/'receipt.json').exists():return read(p/'receipt.json')
-  age=time.time()-p.stat().st_mtime
+  age=time.time()-started_at(p)
   if age<=START_GRACE_S:return {'status':'RUNNING','cancel_requested':cancel}
   return {'status':'FAILED','error':'worker never started (no worker.json after %d s)'%int(age)}
  alive,age,pid=worker_status(p)
@@ -56,9 +62,11 @@ def state(p):
  if alive:return {'status':'FAILED','error':'worker lost (heartbeat stale %d s, pid %d treated as unrelated)'%(int(age),pid)}
  if (p/'receipt.json').exists():return read(p/'receipt.json')
  return {'status':'FAILED','error':'worker lost (no heartbeat): pid %d gone'%pid}
+def active_sessions():
+ """Busy sessions (RUNNING or STALLED), from run folders, so a restarted server cannot start a second worker."""
+ return [d for d in RUNS.iterdir() if d.is_dir() and not d.name.startswith('_') and state(d)['status'] in ('RUNNING','STALLED')]
 def active_count():
- """Busy sessions (RUNNING or STALLED), counted from run folders, so a restarted server cannot start a second worker."""
- return sum(1 for d in RUNS.iterdir() if d.is_dir() and not d.name.startswith('_') and state(d)['status'] in ('RUNNING','STALLED'))
+ return len(active_sessions())
 def terminate_stalled(p):
  """Stop a stalled worker only when its own heartbeat token matches worker.json (the same worker wrote both)."""
  w=read_retry(p/'worker.json');hb=read_retry(p/'heartbeat') if (p/'heartbeat').exists() else {}
@@ -130,7 +138,11 @@ def start_session(recipe_id:str,pe_ack:str='',request_id:str='')->dict:
      dup=existing_session(claim,recipe_id)
      if dup:return dup
   try:
-   if active_count()>=MAX_RUNS:raise ValueError('worker busy; one active session maximum')
+   # A worker that has already written its receipt is finishing, not working: give it a moment to exit before refusing.
+   busy=active_sessions();deadline=time.monotonic()+FINISH_WAIT_S
+   while len(busy)>=MAX_RUNS and all((d/'receipt.json').exists() for d in busy) and time.monotonic()<deadline:
+    time.sleep(0.2);busy=active_sessions()
+   if len(busy)>=MAX_RUNS:raise ValueError('worker busy; one active session maximum')
    sid=secrets.token_hex(16);p=RUNS/sid;p.mkdir()
    write(p/'recipe.json',r)
    # No arbitrary model credentials passed into the worker. User/profile and OS essentials only.
