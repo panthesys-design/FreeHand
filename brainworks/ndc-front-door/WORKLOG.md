@@ -14,7 +14,7 @@
   - [x] 3c.1 Write tests first (tests/*.test.mjs) for auth, redirect, PKCE, allowlist, secrets-in-log, default config
   - [x] 3c.2 Implement front-door.mjs (init, run, OAuth endpoints, proxy, allowlist, logging)
   - [x] 3c.3 Example configs: allow-readonly.example.json, allow-all.example.json; default config allows nothing
-  - [ ] 3c.4 README.md with "going public" section
+  - [x] 3c.4 README.md with "going public" section
   - [ ] 3c.5 Run tests, record result line here
   - [ ] 3c.6 Mutation checks: auth check, redirect allowlist, tool allowlist (disable -> test fails -> restore)
   - [ ] 3c.7 Commit and push
@@ -32,3 +32,6 @@
 - Test fixes: harness mock upstream now calls closeAllConnections() before close (keep-alive sockets hung the run). First run after that: 29 tests, the 14 failures were all missing example files (ENOENT), which are created in 3c.3.
 - Test result (3c.2, after examples): `node --test brainworks/ndc-front-door/tests/*.test.mjs` -> tests 29, pass 29, fail 0, duration ~5.2 s.
 - Next: commit 3c.2 (front-door.mjs, tests, harness, .gitignore), then 3c.3 commit (example configs). Then 3c.4 README.
+- Step 3c.2 and 3c.3 committed: 8b8b2d6 (front-door.mjs, tests, harness, .gitignore) and 454a549 (example allowlists), both pushed.
+- Step 3c.4 done. README.md written: init, run, env table, allowlist semantics, test command, access log, "Going public" owner decisions (allowlist, public address method, plan, redirect URIs).
+- Next: 3c.5 run tests and record result (already recorded above; re-run at final), then 3c.6 mutation checks.
