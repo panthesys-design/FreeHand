@@ -4,12 +4,12 @@
 (Written at the final step. Until then: in progress.)
 
 ## Checklist
-- [ ] 0. Create work log and folder (this step)
-- [ ] 3b. Research: OpenAI docs on ChatGPT custom MCP connectors -> CHATGPT-CONNECTOR-REQUIREMENTS.md
-  - [ ] 3b.1 Find and read official OpenAI docs (record URLs + read date)
-  - [ ] 3b.2 Find Tailscale Funnel docs (item 6)
-  - [ ] 3b.3 Write requirements file, sections 1-6, "Minimum the front door must do", "Unverified / conflicting"
-  - [ ] 3b.4 Commit and push
+- [x] 0. Create work log and folder
+- [x] 3b. Research: OpenAI docs on ChatGPT custom MCP connectors -> CHATGPT-CONNECTOR-REQUIREMENTS.md
+  - [x] 3b.1 Find and read official OpenAI docs (record URLs + read date)
+  - [x] 3b.2 Find Tailscale Funnel docs (item 6)
+  - [x] 3b.3 Write requirements file, sections 1-6, "Minimum the front door must do", "Unverified / conflicting"
+  - [x] 3b.4 Commit and push
 - [ ] 3c. Build front door (only after 3b committed)
   - [ ] 3c.1 Write tests first (tests/*.test.mjs) for auth, redirect, PKCE, allowlist, secrets-in-log, default config
   - [ ] 3c.2 Implement front-door.mjs (init, run, OAuth endpoints, proxy, allowlist, logging)
@@ -22,3 +22,8 @@
 
 ## Log
 - Step 0: Repo at /home/user/freehand, branch claude/review-agent-harness-repos-c481t3, clean tree at start (no other uncommitted changes seen). No prior WORKLOG existed. Folder created. Remote origin is github panthesys-design/freehand. Next: commit this log, then 3b.1.
+- Step 0 done. Commit bfc2b75 pushed; `git ls-remote` confirms origin head = bfc2b75. Push printed a "repository moved" notice (GitHub redirect) but succeeded. Next: 3b.1 read OpenAI docs.
+- Step 3b.1 done. Read OpenAI primary pages 2026-12-16 (URLs listed in CHATGPT-CONNECTOR-REQUIREMENTS.md). Main findings: ChatGPT cannot send custom API keys, so the ChatGPT-facing side needs OAuth 2.1 + PKCE S256 + metadata; custom MCP connections are described as Business/Enterprise/Edu only (personal plans unverified); help page says developer mode is not needed.
+- Step 3b.2 done. Tailscale Funnel: ports 443/8443/10000 only; HTTPS + MagicDNS + funnel node attribute; proxy target only http://127.0.0.1. Whether a Funnel URL is accepted for a ChatGPT connector is NOT stated in docs: unverified, needs live test.
+- Step 3b.3 done. Wrote CHATGPT-CONNECTOR-REQUIREMENTS.md (sections 1-6, Minimum list, Unverified list). GET /mcp handling not documented by OpenAI (405 idea labelled from memory). Redirect URIs: https://chatgpt.com/connector_platform_oauth_redirect and https://chatgpt.com/connector/oauth/{callback_id}.
+- Step 3b.4 committed and pushed (see commit below). Next: 3c.1 write tests first. DESIGN NOTE for 3c: front door must do OAuth itself (DCR via registration_endpoint, PKCE S256, RFC 9207 iss), since static bearer is not accepted by ChatGPT.
