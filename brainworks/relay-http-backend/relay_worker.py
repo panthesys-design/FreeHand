@@ -3,6 +3,7 @@ from pathlib import Path,PureWindowsPath
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import subprocess
 BASE=Path(__file__).resolve().parent
+if not (BASE/'machine.json').exists():raise SystemExit('MACHINE_CONFIG_MISSING: copy machine.example.json to machine.json next to relay_worker.py and set git_bash_dir and freehand_root')
 CFG=json.loads((BASE/'machine.json').read_text(encoding='utf-8-sig'))
 FREE=Path(CFG['freehand_root'])
 GIT=Path(CFG['git_bash_dir'])
@@ -15,10 +16,10 @@ def read(p):
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 # --- work recipes (kind "work"): shared by server.py (refusals) and the worker ---
 DOM={'coding':('skill_usage','unit','regression'),'animation':('skill_usage','joint_geometry','vision_review','export'),'hearth':('skill_usage','source_identity','diagram_vision','qa','safety_review')}
-LIM={'max_turns':(10,40),'bash_timeout_s':(35,300),'decision_timeout_s':(300,900)}
+LIM={'max_turns':(10,4,40),'bash_timeout_s':(35,10,300),'decision_timeout_s':(300,60,900)}
 SAFE=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*')
 def limits(r):
- l=r.get('limits') or {};return {k:min(int(l.get(k,d)),c) for k,(d,c) in LIM.items()}
+ l=r.get('limits') or {};return {k:max(f,min(int(l.get(k,d)),c)) for k,(d,f,c) in LIM.items()}
 def rel_bad(x,root):
  # None when x is a plain relative path (no drive, no backslash, no .. parts) that stays under root
  if not isinstance(x,str) or not x or '\\' in x or ':' in x or x.startswith('/') or any(t in ('','.','..') for t in x.split('/')):return 'is not a plain relative path'
@@ -65,6 +66,11 @@ def recipe_problem(r,base):
  for e in ed:
   if not SAFE.fullmatch(e) or rel_bad(e,W):return f'UNSAFE_PATH: editable {e!r} is not a plain relative path of letters, digits, _ . - and /'
   if e.lower() in off:return f'EDITABLE_COLLISION: {e} is the trusted script, an owner check input or the verification file'
+ protected=[d for d in dict.fromkeys(s['destination'] for s in r.get('sources',[])) if d not in ed]
+ for e in ed:
+  for d in protected:
+   el,dl=e.lower(),d.lower()
+   if el==dl or dl.startswith(el+'/') or el.startswith(dl+'/'):return f'EDITABLE_OVERLAPS_SOURCE: {e} overlaps pinned source {d}'
  return None
 def do_write(work,recipe,decision):
  """Write the chat's text into an editable file under work/ only; returns the one-off command that shows the real effect."""
