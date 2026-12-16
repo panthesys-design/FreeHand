@@ -280,6 +280,19 @@ def run_sh(cmd,cwd,timeout,outf):
     except OSError:pass
    p.wait();rc=None;late=True
  return rc,Path(outf).read_bytes()[-2000:].decode('utf-8','replace'),late
+def decision_timeout_receipt(receipt,n,limit_s):
+ """A session whose chat never answered request n: INCOMPLETE with a fixed stop reason, not a gateway error."""
+ return dict(receipt,status='INCOMPLETE',stop_reason='DECISION_TIMEOUT',
+  error='no chat decision within %d s (decision_timeout_s); waiting for request %d'%(limit_s,n))
+def deliver_code_aid(root,work,recipe):
+ """Copy the Code Aid canonical the relay delivered (root/code_aid.md) to work/CODE_AID.md, read-only, for coding recipes.
+ Returns its sha256 for the receipt in every case, or None when nothing was delivered."""
+ src=root/'code_aid.md'
+ if not src.is_file():return None
+ digest=sha(src)
+ if recipe.get('domain')=='coding':
+  dst=work/'CODE_AID.md';shutil.copy2(src,dst);os.chmod(dst,0o444)
+ return digest
 def finish_work(recipe,root,work,L,run=True):
  """Owner verification of a work recipe, after the agent ended. Writes work/verification.json; anything the chat wrote there is discarded first."""
  art=work/'verification.json';forged=art.exists() or art.is_symlink();rm(art)
@@ -313,6 +326,7 @@ def worker(root):
  if why:raise ValueError('recipe refused: '+why)
  L=limits(recipe)
  work=root/'work';work.mkdir()
+ code_aid_sha=deliver_code_aid(root,work,recipe)
  sources=recipe['sources']
  for s in sources:
   if 'relay_relative' in s:s['source']=str(BASE/s['relay_relative'])
@@ -356,6 +370,7 @@ def worker(root):
    response=bridge/f'response-{n}.json'
    end=time.monotonic()+L['decision_timeout_s']
    while not response.exists() and not cancel.exists() and time.monotonic()<end:time.sleep(.1)
+   if not response.exists() and not cancel.exists():timeouts.append(n)
    if cancel.exists() or not response.exists():
     self.send_error(409 if cancel.exists() else 504,'cancelled' if cancel.exists() else 'decision timeout');return
    decision=read(response)
@@ -372,6 +387,7 @@ def worker(root):
     output=[{'type':'message','id':f'msg{n}','role':'assistant','status':'completed','content':[{'type':'output_text','text':decision['text'],'annotations':[]}]}]
    data=json.dumps({'id':f'relay-{n}','status':'completed','model':'current-chat-relay','output':output,'usage':{'input_tokens':0,'output_tokens':0}}).encode()
    self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+ timeouts=[]  # request numbers that got no chat decision within decision_timeout_s
  server=ThreadingHTTPServer(('127.0.0.1',0),H)
  threading.Thread(target=server.serve_forever,daemon=True).start()
  sys.path.insert(0,str(FREE/'tests'))
@@ -399,6 +415,8 @@ def worker(root):
  verified=bool(rc==0 and unchanged and isinstance(result,dict) and result.get('verified') is True)
  receipt={'status':'CANCELLED' if cancel.exists() else receipt_status(recipe,verified),'runtime_exit':rc,'source_unchanged':unchanged,'runtime':meta,'wall_seconds':round(time.monotonic()-t,3),'verification':result,'inference_metering':'unavailable in current-chat relay','recipe':recipe['id'],'artifacts':[{ 'name':p.name,'sha256':sha(p)} for p in [artifact] if p.is_file()]}
  if recipe.get('owner_review'):receipt['needs_owner_review']=recipe['owner_review']
+ if timeouts and not cancel.exists():receipt=decision_timeout_receipt(receipt,timeouts[-1],L['decision_timeout_s'])
+ receipt['code_aid_sha256']=code_aid_sha
  write(root/'receipt.json',receipt)
 if __name__=='__main__':
  if sys.argv[1:2]==['--detach']:  # launcher: start the worker detached, then exit at once

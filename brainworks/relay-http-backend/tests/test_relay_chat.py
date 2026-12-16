@@ -63,7 +63,7 @@ class Base(unittest.TestCase):
 
 class Tests(Base):
     def test_pe(self):
-        self.next_reply = reply({"version": "V9", "pe_ack": "ACK1", "canonical": "CANON TEXT"})
+        self.next_reply = reply({"version": "V9", "pe_ack": "ACK1", "canonical": "CANON TEXT", "canonical_sha256": "0" * 64, "code_aid": {"version": "0.2.1", "release_id": "CA-0.2.1-r0002", "canonical_sha256": "4b650e5c4785025dee7bd65e3c5c527356717d7a1c0bfef5b4ada8ca1e9cbe17", "canonical": "CA"}})
         code, out = self.go("pe")
         self.assertEqual(code, 0)
         self.assertIn("PE VERSION: V9", out)
@@ -194,7 +194,7 @@ class Recovery(Base):
         self.assertNotIn("HOW TO USE", self.last_output())
 
     def test_pe_body_not_in_file(self):
-        self.next_reply = reply({"version": "V9", "pe_ack": "ACK1", "canonical": "CANON TEXT"})
+        self.next_reply = reply({"version": "V9", "pe_ack": "ACK1", "canonical": "CANON TEXT", "canonical_sha256": "0" * 64, "code_aid": {"version": "0.2.1", "release_id": "CA-0.2.1-r0002", "canonical_sha256": "4b650e5c4785025dee7bd65e3c5c527356717d7a1c0bfef5b4ada8ca1e9cbe17", "canonical": "CA"}})
         _, out = self.go("pe")
         self.assertIn("CANON TEXT", out)
         text = self.last_output()
@@ -373,7 +373,7 @@ class Selfcheck(Base):
         def fake(tool, args=None):
             calls.append((tool, args))
             if tool == "pe_rules":
-                return {"version": "V1", "pe_ack": self.ACK, "canonical": "x"}
+                return {"version": "V1", "pe_ack": self.ACK, "canonical": "x", "canonical_sha256": "0" * 64, "code_aid": {"version": "0.2.1", "release_id": "CA-0.2.1-r0002", "canonical_sha256": "4b650e5c4785025dee7bd65e3c5c527356717d7a1c0bfef5b4ada8ca1e9cbe17", "canonical": "CA"}}
             if tool == "list_recipes":
                 return {"recipes": [{"id": "r1", "task": "t", "commands": []}]}
             if tool == "start_session":
@@ -390,7 +390,8 @@ class Selfcheck(Base):
         calls = self.tools()
         code, out = self.go("selfcheck")
         self.assertEqual(code, 0)
-        self.assertEqual(out.count("PASS ("), 3)
+        self.assertEqual(out.count("PASS ("), 4)  # a, a2 (Code Aid), b, c
+        self.assertIn("PASS (a2: pe_rules carries Code Aid", out)
         self.assertIn("SELFCHECK: PASS", out)
         self.assertEqual(calls[2], ("start_session", {"recipe_id": "r1", "pe_ack": "0" * 64}))
         self.assertIn("SELFCHECK: PASS", (self.tmp / relay_chat.OUTPUT_FILE).read_text())

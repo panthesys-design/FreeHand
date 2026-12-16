@@ -163,6 +163,8 @@ def stop_reason(obj):
         obj = obj["receipt"]
     if not isinstance(obj, dict):
         return None
+    if obj.get("stop_reason") == "DECISION_TIMEOUT":  # relay_worker.py decision_timeout_receipt
+        return "DECISION_TIMEOUT"
     status = obj.get("status")
     if status == "ORPHANED":  # server.py:32, no worker process known after a server restart
         return "ORPHANED_AFTER_SERVER_RESTART"
@@ -231,8 +233,11 @@ def selfcheck():
 
     try:
         r = call_tool("pe_rules")
+        ca = r.get("code_aid") or {}
         good = bool(r.get("version")) and bool(re.fullmatch(r"[0-9a-f]{64}", str(r.get("pe_ack"))))
         report(good, "a: pe_rules returns a version and a 64-hex pe_ack")
+        report(bool(ca.get("release_id")) and bool(re.fullmatch(r"[0-9a-f]{64}", str(ca.get("canonical_sha256")))),
+               "a2: pe_rules carries Code Aid (%s)" % ca.get("release_id"))
     except (RelayError, AttributeError) as exc:
         report(False, "a: pe_rules failed: %s" % exc)
     recipes = []
@@ -290,7 +295,9 @@ def run(argv):
         rest = [sid_of(rest[0])] + rest[1:]
     if cmd == "pe":
         r = call_tool("pe_rules")
-        emit("PE VERSION: %s" % r["version"])
+        emit("PE VERSION: %s sha256=%s" % (r["version"], r["canonical_sha256"]))
+        ca = r["code_aid"]
+        emit("CODE_AID VERSION: %s release=%s sha256=%s" % (ca["version"], ca["release_id"], ca["canonical_sha256"]))
         emit("PE_ACK: %s" % r["pe_ack"])
         emit(HOWTO)
         emit(r["canonical"], to_file=False)

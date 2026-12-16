@@ -72,7 +72,7 @@ sys.path.insert(0, %(base)r)
 import server
 server.BASE = Path(%(tmp)r)
 server.RUNS = Path(%(runs)r)
-server.pe_load = lambda: {"pe_ack": "ack"}
+server.pe_load = lambda: {"pe_ack": "ack", "canonical_sha256": "0" * 64, "code_aid": {"version": "0.2.1", "release_id": "CA-0.2.1-r0002", "canonical_sha256": "4b650e5c4785025dee7bd65e3c5c527356717d7a1c0bfef5b4ada8ca1e9cbe17", "canonical": "CA"}}
 server.recipe_problem = lambda r, b: None
 server.WORKER_SCRIPT = Path(%(fake)r)
 print(server.start_session("fake", "ack")["session_id"], flush=True)
@@ -86,7 +86,7 @@ sys.path.insert(0, %(base)r)
 import server
 server.BASE = Path(%(tmp)r)
 server.RUNS = Path(%(runs)r)
-server.pe_load = lambda: {"pe_ack": "ack"}
+server.pe_load = lambda: {"pe_ack": "ack", "canonical_sha256": "0" * 64, "code_aid": {"version": "0.2.1", "release_id": "CA-0.2.1-r0002", "canonical_sha256": "4b650e5c4785025dee7bd65e3c5c527356717d7a1c0bfef5b4ada8ca1e9cbe17", "canonical": "CA"}}
 server.recipe_problem = lambda r, b: None
 server.WORKER_SCRIPT = Path(%(fake)r)
 print(json.dumps(server.start_session("fake", "ack", request_id=sys.argv[1])), flush=True)
@@ -153,7 +153,7 @@ class Env(unittest.TestCase):
             (server, "BASE", self.tmp),
             (server, "RUNS", self.runs),
             (server, "WORKER_SCRIPT", self.fake),
-            (server, "pe_load", lambda: {"pe_ack": "ack"}),
+            (server, "pe_load", lambda: {"pe_ack": "ack", "canonical_sha256": "0" * 64, "code_aid": {"version": "0.2.1", "release_id": "CA-0.2.1-r0002", "canonical_sha256": "4b650e5c4785025dee7bd65e3c5c527356717d7a1c0bfef5b4ada8ca1e9cbe17", "canonical": "CA"}}),
             (server, "recipe_problem", lambda r, b: None),
         ]:
             p = mock.patch.object(target, name, new, create=True)
@@ -323,6 +323,10 @@ class Stall(Env):
         self.assertTrue((folder / "CANCEL").exists())
         child.wait(timeout=15)
         self.assertIsNotNone(child.returncode)
+        st = server.state(folder)
+        self.assertEqual(st["status"], "CANCELLED")
+        self.assertEqual(st["error"], "cancelled while stalled; worker pid %d terminated" % child.pid)
+        self.assertEqual(server.active_count(), 0)
 
     def test_cancel_on_stalled_does_not_kill_on_token_mismatch(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], creationflags=NO_WINDOW)
