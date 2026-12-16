@@ -105,7 +105,7 @@ class Env(unittest.TestCase):
 
     def write_worker(self, folder, pid, token="t" * 32, heartbeat_age=0.0, heartbeat_token=None):
         folder.mkdir(parents=True, exist_ok=True)
-        rw.write(folder / "worker.json", {"pid": pid, "token": token, "started": time.time()})
+        rw.write(folder / "worker.json", {"pid": pid, "token": token, "started": time.time() - heartbeat_age})
         rw.write(folder / "heartbeat", {"token": heartbeat_token or token,
                                         "time": time.time() - heartbeat_age})
 
@@ -117,12 +117,12 @@ class Liveness(Env):
         self.assertEqual(server.PROCS, {})
         self.assertEqual(server.state(folder)["status"], "RUNNING")
 
-    def test_stale_heartbeat_is_worker_lost(self):
+    def test_stale_heartbeat_with_live_pid_is_stalled_not_dead(self):
         folder = self.runs / ("b" * 32)
         self.write_worker(folder, os.getpid(), heartbeat_age=60)
         st = server.state(folder)
-        self.assertEqual(st["status"], "FAILED")
-        self.assertIn("worker lost", st["error"])
+        self.assertEqual(st["status"], "STALLED")
+        self.assertIn("heartbeat stale", st["error"])
 
     def test_dead_pid_is_worker_lost(self):
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -135,14 +135,22 @@ class Liveness(Env):
 
     def test_heartbeat_from_another_worker_is_not_live(self):
         folder = self.runs / ("d" * 32)
-        self.write_worker(folder, os.getpid(), token="x" * 32, heartbeat_token="y" * 32)
-        self.assertEqual(server.state(folder)["status"], "FAILED")
+        self.write_worker(folder, os.getpid(), token="x" * 32, heartbeat_token="y" * 32, heartbeat_age=60)
+        self.assertEqual(server.state(folder)["status"], "STALLED")
 
-    def test_receipt_wins(self):
+    def test_receipt_wins_once_pid_is_gone(self):
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
         folder = self.runs / ("e" * 32)
-        self.write_worker(folder, os.getpid(), heartbeat_age=60)
+        self.write_worker(folder, dead.pid, heartbeat_age=60)
         rw.write(folder / "receipt.json", {"status": "VERIFIED"})
         self.assertEqual(server.state(folder)["status"], "VERIFIED")
+
+    def test_receipt_does_not_finish_a_session_while_its_pid_runs(self):
+        folder = self.runs / ("3" * 32)
+        self.write_worker(folder, os.getpid(), heartbeat_age=60)
+        rw.write(folder / "receipt.json", {"status": "VERIFIED"})
+        self.assertEqual(server.state(folder)["status"], "STALLED")
 
     def test_no_worker_json_is_running_inside_grace_then_failed(self):
         folder = self.runs / ("f" * 32)
@@ -210,6 +218,56 @@ class Detach(Env):
         self.assertEqual(st["status"], "FAILED", st)
         self.assertIn("worker lost", st["error"])
         self.assertLess(time.monotonic() - t0, 25)
+
+
+class Stall(Env):
+    """Pid alive but heartbeat stale: STALLED (busy, never reported dead). Beyond the cap: FAILED and not busy."""
+    def test_alive_pid_with_stale_heartbeat_is_stalled_and_busy(self):
+        folder = self.runs / ("5" * 32)
+        self.write_worker(folder, os.getpid(), heartbeat_age=60)
+        self.assertEqual(server.state(folder)["status"], "STALLED")
+        self.assertEqual(server.active_count(), 1)
+        with self.assertRaisesRegex(ValueError, "worker busy"):
+            server.start_session("fake", "ack")
+
+    def test_beyond_cap_is_failed_and_not_busy(self):
+        folder = self.runs / ("6" * 32)
+        self.write_worker(folder, os.getpid(), heartbeat_age=1300)
+        st = server.state(folder)
+        self.assertEqual(st["status"], "FAILED")
+        self.assertIn("treated as unrelated", st["error"])
+        self.assertEqual(server.active_count(), 0)
+
+    def test_decisions_refused_while_stalled(self):
+        folder = self.runs / ("8" * 32)
+        self.write_worker(folder, os.getpid(), heartbeat_age=60)
+        rw.write(folder / "pending.json", {"request_id": 1, "task": "t", "available_commands": []})
+        (folder / "bridge").mkdir()
+        with self.assertRaisesRegex(ValueError, "worker stalled"):
+            server.submit_decision(folder.name, 1, "final", text="x")
+        self.assertFalse((folder / "bridge" / "response-1.json").exists())
+
+    def test_cancel_on_stalled_terminates_matching_worker(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        self.addCleanup(child.kill)
+        folder = self.runs / ("7" * 32)
+        self.write_worker(folder, child.pid, token="t" * 32, heartbeat_age=60)
+        res = server.cancel_session(folder.name)
+        self.assertTrue(res["accepted"])
+        self.assertIn("terminated", res["worker"])
+        self.assertTrue((folder / "CANCEL").exists())
+        child.wait(timeout=15)
+        self.assertIsNotNone(child.returncode)
+
+    def test_cancel_on_stalled_does_not_kill_on_token_mismatch(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        self.addCleanup(child.kill)
+        folder = self.runs / ("9" * 32)
+        self.write_worker(folder, child.pid, token="t" * 32, heartbeat_token="u" * 32, heartbeat_age=60)
+        res = server.cancel_session(folder.name)
+        self.assertTrue(res["accepted"])
+        self.assertIn("not terminated", res["worker"])
+        self.assertIsNone(child.poll())
 
 
 class Heartbeat(unittest.TestCase):

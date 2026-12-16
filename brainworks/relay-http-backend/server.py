@@ -3,6 +3,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from relay_worker import write,read,sha,recipe_problem,pid_alive,START_GRACE_S,STALE_S
+STALL_CAP_S=1200  # longer than the 900 s decision-timeout cap: a live pid this stale is treated as unrelated
 BASE=Path(__file__).resolve().parent
 RUNS=BASE/'runs';RUNS.mkdir(exist_ok=True)
 LOCK=threading.RLock()
@@ -33,29 +34,41 @@ def read_retry(f):
   try:return read(f)
   except (OSError,ValueError) as e:err=e;time.sleep(0.05)
  raise err
-def worker_live(p):
- """The one liveness predicate (UI status, busy limit, decisions). Live = worker.json pid is running AND
- the heartbeat is fresh and carries that worker's token. A stale heartbeat alone never proves exit; neither does a live pid alone."""
+def worker_status(p):
+ """(alive, age, pid). alive = worker.json pid is running. age = seconds since the last heartbeat with this worker's token
+ (or since worker.json was written, if no matching heartbeat exists yet)."""
  w=read_retry(p/'worker.json');hb=read_retry(p/'heartbeat') if (p/'heartbeat').exists() else {}
- alive=pid_alive(w['pid']);age=time.time()-float(hb.get('time',0)) if hb.get('token')==w.get('token') else None
- fresh=age is not None and age<=STALE_S
- return alive and fresh,'pid %s %s; heartbeat %s'%(w['pid'],'running' if alive else 'gone','fresh' if fresh else 'stale or missing')
+ last=float(hb['time']) if hb.get('token')==w.get('token') and 'time' in hb else float(w.get('started',0))
+ return pid_alive(w['pid']),time.time()-last,int(w['pid'])
 def state(p):
- """Session status from files only (works after a server restart). A receipt is final once its worker is no longer live:
- a worker that has written its receipt but is still running stays RUNNING until it exits."""
+ """Session status from files only (works after a server restart). The pid decides death, never the heartbeat alone:
+ pid running + fresh heartbeat = RUNNING; pid running + stale heartbeat = STALLED (busy, not reported dead) until
+ STALL_CAP_S, then FAILED; pid gone = receipt if written, else FAILED worker lost."""
  cancel=(p/'CANCEL').exists()
  if not (p/'worker.json').exists():
   if (p/'receipt.json').exists():return read(p/'receipt.json')
   age=time.time()-p.stat().st_mtime
   if age<=START_GRACE_S:return {'status':'RUNNING','cancel_requested':cancel}
   return {'status':'FAILED','error':'worker never started (no worker.json after %d s)'%int(age)}
- live,why=worker_live(p)
- if live:return {'status':'RUNNING','cancel_requested':cancel}
+ alive,age,pid=worker_status(p)
+ if alive and age<=STALE_S:return {'status':'RUNNING','cancel_requested':cancel}
+ if alive and age<=STALL_CAP_S:return {'status':'STALLED','cancel_requested':cancel,'error':'worker pid %d running but heartbeat stale for %d s'%(pid,int(age))}
+ if alive:return {'status':'FAILED','error':'worker lost (heartbeat stale %d s, pid %d treated as unrelated)'%(int(age),pid)}
  if (p/'receipt.json').exists():return read(p/'receipt.json')
- return {'status':'FAILED','error':'worker lost (no heartbeat): '+why}
+ return {'status':'FAILED','error':'worker lost (no heartbeat): pid %d gone'%pid}
 def active_count():
- """Live sessions, counted from run folders, so a restarted server cannot start a second worker."""
- return sum(1 for d in RUNS.iterdir() if d.is_dir() and not d.name.startswith('_') and state(d)['status']=='RUNNING')
+ """Busy sessions (RUNNING or STALLED), counted from run folders, so a restarted server cannot start a second worker."""
+ return sum(1 for d in RUNS.iterdir() if d.is_dir() and not d.name.startswith('_') and state(d)['status'] in ('RUNNING','STALLED'))
+def terminate_stalled(p):
+ """Stop a stalled worker only when its own heartbeat token matches worker.json (the same worker wrote both)."""
+ w=read_retry(p/'worker.json');hb=read_retry(p/'heartbeat') if (p/'heartbeat').exists() else {}
+ if hb.get('token')!=w.get('token'):return 'not terminated: heartbeat token does not match worker.json'
+ pid=int(w['pid'])
+ if os.name=='nt':subprocess.run(['taskkill','/PID',str(pid),'/F'],capture_output=True)
+ else:
+  try:os.kill(pid,9)
+  except OSError:pass
+ return 'terminated pid %d'%pid
 def request_path(recipe_id,request_id):
  return RUNS/'_requests'/(hashlib.sha256((recipe_id+'\n'+request_id).encode('utf-8')).hexdigest()+'.json')
 def existing_session(claim,recipe_id):
@@ -145,7 +158,9 @@ def submit_decision(session_id:str,request_id:int,kind:str,command_id:str='',tex
  """Submit exactly one response to the current request. kind=command uses an approved command_id; kind=final uses text; kind=write puts text (1..60000 chars) into file_id, which must be in the recipe's editable list. No raw shell."""
  p=root_for(session_id)
  with LOCK:
-  if state(p)['status']!='RUNNING' or (p/'CANCEL').exists():raise ValueError('session not accepting decisions')
+  st=state(p)
+  if st['status']=='STALLED':raise ValueError('worker stalled ('+st['error']+'): decisions are refused until it resumes or the session is cancelled')
+  if st['status']!='RUNNING' or (p/'CANCEL').exists():raise ValueError('session not accepting decisions')
   r=read(p/'pending.json')
   if request_id!=r['request_id']:raise ValueError('stale request')
   f=p/'bridge'/f'response-{request_id}.json'
@@ -172,8 +187,11 @@ def cancel_session(session_id:str)->dict:
  """Request cancellation; bounded running command can finish before worker exits. Never cancel a terminal session."""
  p=root_for(session_id)
  with LOCK:
-  if state(p)['status']!='RUNNING':return {'accepted':False,'status':state(p)['status']}
-  (p/'CANCEL').touch(exist_ok=True);return {'accepted':True,'status':'CANCEL_REQUESTED'}
+  st=state(p)
+  if st['status'] not in ('RUNNING','STALLED'):return {'accepted':False,'status':st['status']}
+  (p/'CANCEL').touch(exist_ok=True)
+  if st['status']=='STALLED':return {'accepted':True,'status':'CANCEL_REQUESTED','worker':terminate_stalled(p)}
+  return {'accepted':True,'status':'CANCEL_REQUESTED'}
 @mcp.tool(annotations=RO)
 def get_receipt(session_id:str)->dict:
  """Read the trusted verification receipt and local artifact paths, not arbitrary files."""

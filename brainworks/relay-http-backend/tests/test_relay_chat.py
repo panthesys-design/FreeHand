@@ -341,6 +341,9 @@ class WaitAndReasons(Base):
             for cmd in ("status", "pending"):
                 self.assertEqual(self.reason_of(cmd, result), want, (cmd, result))
 
+    def test_stalled_reason(self):
+        self.assertEqual(self.reason_of("status", {"status": "STALLED", "error": "x"}), "WORKER_STALLED")
+
     def test_receipt_wrapper(self):
         self.assertEqual(self.reason_of("receipt", {"session_id": "s", "receipt": {"status": "INCOMPLETE"}}),
                          "CANNOT_VERIFY")

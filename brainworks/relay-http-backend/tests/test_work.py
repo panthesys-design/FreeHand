@@ -170,7 +170,7 @@ class Work(unittest.TestCase):
         w.write(self.root / 'heartbeat', {'token': 'k' * 32, 'time': time.time()})
         self.assertEqual(server.state(self.root)['status'], 'RUNNING')
         w.write(self.root / 'heartbeat', {'token': 'k' * 32, 'time': time.time() - 60})
-        self.assertEqual(server.state(self.root)['status'], 'VERIFIED')
+        self.assertEqual(server.state(self.root)['status'], 'STALLED')  # pid still alive: not reported dead
 
     def test_changed_test(self):
         self.fix()

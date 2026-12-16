@@ -176,6 +176,8 @@ def stop_reason(obj):
         return "WORKER_NEVER_STARTED"
     if status == "FAILED" and str(obj.get("error", "")).startswith("worker did not start"):  # server.py launch_worker
         return "WORKER_DID_NOT_START"
+    if status == "STALLED":  # server.py state(): worker pid still running, heartbeat stale
+        return "WORKER_STALLED"
     if status == "CANCELLED":  # receipt written by relay_worker.py:87
         return "CANCELLED"
     if status in ("VERIFIED", "ACCEPTED_PENDING_OWNER_REVIEW", "RUNNING", "STARTING", "EXECUTING",
