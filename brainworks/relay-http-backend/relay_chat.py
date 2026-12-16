@@ -170,7 +170,8 @@ def stop_reason(obj):
         return "WORKER_EXITED_WITHOUT_RECEIPT"
     if status == "CANCELLED":  # receipt written by relay_worker.py:87
         return "CANCELLED"
-    if status in ("VERIFIED", "RUNNING", "STARTING", "EXECUTING", "WAITING_FOR_CHAT_DECISION"):
+    if status in ("VERIFIED", "ACCEPTED_PENDING_OWNER_REVIEW", "RUNNING", "STARTING", "EXECUTING",
+                  "WAITING_FOR_CHAT_DECISION"):
         return None
     if status == "FAILED":  # receipt from a worker exception; its "error" field says what broke
         return "WORKER_ERROR"
@@ -184,6 +185,14 @@ def show_with_reason(obj):
     reason = stop_reason(obj)
     if reason:
         emit("STOP_REASON: " + reason)
+    elif receipt_status(obj) == "ACCEPTED_PENDING_OWNER_REVIEW":
+        emit("NOTE: mechanical checks passed; owner review pending (not owner-approved)")
+
+
+def receipt_status(obj):
+    if isinstance(obj, dict) and isinstance(obj.get("receipt"), dict):  # get_receipt wrapper
+        obj = obj["receipt"]
+    return obj.get("status") if isinstance(obj, dict) else None
 
 
 def wait_for(sid, seconds):

@@ -15,9 +15,10 @@ def read(p):
  return json.loads(p.read_text(encoding='utf-8-sig'))
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 # --- work recipes (kind "work"): shared by server.py (refusals) and the worker ---
-DOM={'coding':('skill_usage','unit','regression'),'animation':('skill_usage','joint_geometry','vision_review','export'),'hearth':('skill_usage','source_identity','diagram_vision','qa','safety_review')}
+DOM={'coding':('skill_usage','unit','regression'),'animation':('skill_usage','joint_geometry','vision_review','export'),'hearth':('skill_usage','source_identity','diagram_vision','qa','safety_review'),'character_plate':('skill_usage','files','canvas','background','pose_count')}
 LIM={'max_turns':(10,4,40),'bash_timeout_s':(35,10,300),'decision_timeout_s':(300,60,900)}
 SAFE=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*')
+JOBID=re.compile(r'[a-z0-9][a-z0-9_-]{0,79}')
 def limits(r):
  l=r.get('limits') or {};return {k:max(f,min(int(l.get(k,d)),c)) for k,(d,f,c) in LIM.items()}
 def rel_bad(x,root):
@@ -32,6 +33,9 @@ def recipe_problem(r,base):
  """First reason this recipe must be refused (CODE: text), or None. Applies to every recipe."""
  W=base/'runs'/'_check'/'work';kind=r.get('kind','check');ts=r.get('trusted_script')
  if kind not in ('check','work'):return 'RECIPE_KIND_INVALID: kind must be "check" or "work"'
+ if ('owner_review' in r or 'promote' in r) and (r.get('domain')!='character_plate' or kind!='work'):return 'PLATE_FIELDS_WRONG_DOMAIN: owner_review and promote need kind "work" and domain "character_plate"'
+ if 'owner_review' in r and (not isinstance(r['owner_review'],list) or any(not isinstance(x,str) for x in r['owner_review'])):return 'PLATE_FIELDS_INVALID: owner_review must be a list of strings'
+ if 'promote' in r and type(r['promote']) is not bool:return 'PLATE_FIELDS_INVALID: promote must be true or false'
  for i,s in enumerate(r.get('sources',[])):
   if not s.get('destination'):return 'UNSAFE_PATH: missing source destination'
   for k,root in (('destination',W),('relay_relative',base),('runtime_relative',FREE),('source',base)):
@@ -71,7 +75,56 @@ def recipe_problem(r,base):
   for d in protected:
    el,dl=e.lower(),d.lower()
    if el==dl or dl.startswith(el+'/') or el.startswith(dl+'/'):return f'EDITABLE_OVERLAPS_SOURCE: {e} overlaps pinned source {d}'
+ if r.get('domain')=='character_plate':return plate_problem(r,base)
  return None
+def plate_root():
+ v=CFG.get('plate_root');return Path(v) if v else None
+def plate_pin(r,base):
+ """The recipe's pinned contract.json source (relay_relative), or None."""
+ s=next((x for x in r.get('sources',[]) if isinstance(x,dict) and x.get('destination')=='contract.json'),None)
+ return s if s and 'relay_relative' in s else None
+def plate_state_path(c,s):
+ return plate_root()/'state'/(c['job_id']+'-'+s['sha256'].lower()[:16]+'.json')
+def plate_state(c,s):
+ p=plate_state_path(c,s)
+ return read(p).get('attempts',{}) if p.is_file() else {}
+def plate_problem(r,base):
+ """Refusals specific to character_plate recipes (CODE: text), or None. Reads the pinned contract only."""
+ s=plate_pin(r,base)
+ if s is None:return 'PLATE_CONTRACT_MISSING: a character_plate recipe pins contract.json from the relay folder'
+ p=base/s['relay_relative']
+ if not p.is_file() or sha(p)!=str(s.get('sha256','')).lower():return 'PLATE_CONTRACT_HASH_MISMATCH: contract.json'
+ c=read(p)
+ if not isinstance(c,dict) or not isinstance(c.get('job_id'),str) or not JOBID.fullmatch(c['job_id']) or type(c.get('max_attempts_per_pose')) is not int or c['max_attempts_per_pose']<1:return 'CONTRACT_INVALID: contract needs a plain job_id and max_attempts_per_pose of at least 1'
+ if plate_root() is None:return 'PLATE_ROOT_MISSING: machine.json needs plate_root for character_plate recipes'
+ plates=c.get('plates') if isinstance(c.get('plates'),list) else []
+ poses=[x for pl in plates if isinstance(pl,dict) for x in (pl.get('poses') or []) if isinstance(x,str)]
+ att=plate_state(c,s)
+ if any(att.get(x,0)>=c['max_attempts_per_pose'] for x in poses):return 'PLATE_ATTEMPTS_EXHAUSTED: revise the contract (new hash resets the counter)'
+ return None
+def record_attempts(recipe,base=BASE):
+ """Worker only: count one finished run against every pose of the pinned contract."""
+ s=plate_pin(recipe,base);c=read(base/s['relay_relative'])
+ p=plate_state_path(c,s);p.parent.mkdir(parents=True,exist_ok=True)
+ att=plate_state(c,s)
+ for pl in c['plates']:
+  for x in pl['poses']:att[x]=att.get(x,0)+1
+ write(p,{'attempts':att})
+def receipt_status(recipe,verified):
+ if not verified:return 'INCOMPLETE'
+ return 'ACCEPTED_PENDING_OWNER_REVIEW' if recipe.get('owner_review') else 'VERIFIED'
+def promote_plates(recipe,root,work,res):
+ """Copy only the contract's plate files from work/candidate to review-pending. Never writes approved/."""
+ c=read(work/'contract.json');s=plate_pin(recipe,BASE)
+ dst=plate_root()/'review-pending'/c['job_id']/root.name
+ dst.mkdir(parents=True)
+ files={}
+ for pl in c['plates']:
+  src=work/'candidate'/pl['file'];want=sha(src);shutil.copy2(src,dst/pl['file'])
+  if sha(dst/pl['file'])!=want:raise ValueError('promoted copy hash mismatch')
+  files[pl['file']]=want
+ write(dst/'plate-receipt.json',{'job_id':c['job_id'],'run_folder':root.name,'files':files,'contract_sha256':s['sha256'].lower(),'skill':{'file':recipe['skill']['file'],'sha256':recipe['skill']['sha256'].lower()},'reference_sha256':c['reference_sha256'],'needs_owner_review':recipe.get('owner_review',[]),'status':'ACCEPTED_PENDING_OWNER_REVIEW'})
+ res['promoted_path']=str(dst)
 def do_write(work,recipe,decision):
  """Write the chat's text into an editable file under work/ only; returns the one-off command that shows the real effect."""
  fid=decision.get('file_id');txt=decision.get('text')
@@ -135,6 +188,9 @@ def finish_work(recipe,root,work,L,run=True):
  if art.exists() or art.is_symlink() or (root/'receipt.json').exists():
   res['ignored_chat_verification']=True
  res['verified']=bool(run and not res['ignored_chat_verification'] and checks_ok and not changed)
+ if res['verified'] and recipe.get('promote'):
+  try:promote_plates(recipe,root,work,res)
+  except (OSError,ValueError) as e:res['verified']=False;res['promote_error']=type(e).__name__+': '+str(e)[:300]
  write(art,res);return res
 def worker(root):
  recipe=read(root/'recipe.json')
@@ -155,6 +211,9 @@ def worker(root):
   if sha(p)!=s['sha256']:raise ValueError('trusted script changed')
   (work/s['destination']).parent.mkdir(parents=True,exist_ok=True)
   if recipe.get('kind')!='work':shutil.copy2(p,work/s['destination'])
+ if recipe.get('domain')=='character_plate':
+  inbox=plate_root()/'inbox'/read(work/'contract.json')['job_id'];inbox.mkdir(parents=True,exist_ok=True)
+  write(work/'plate_paths.json',{'inbox':str(inbox)})
  cmd={c['id']:c['command'] for c in recipe['commands']}
  allowed=frozenset(cmd.values())
  allowed=set(allowed)
@@ -217,12 +276,15 @@ def worker(root):
   server.shutdown();server.server_close()
  is_work=recipe.get('kind')=='work'
  if is_work:result=finish_work(recipe,root,work,L,run=not cancel.exists() and rc==0)
+ if is_work and recipe.get('domain')=='character_plate':record_attempts(recipe)
  unchanged=all(sha(FREE/s['runtime_relative'] if 'runtime_relative' in s else Path(s['source']))==s['sha256'] for s in sources)
  artifact=work/'verification.json'
  if not is_work:result=read(artifact) if artifact.is_file() else None
  # A model final message alone cannot prove successful completion.
  verified=bool(rc==0 and unchanged and isinstance(result,dict) and result.get('verified') is True)
- write(root/'receipt.json',{'status':'CANCELLED' if cancel.exists() else 'VERIFIED' if verified else 'INCOMPLETE','runtime_exit':rc,'source_unchanged':unchanged,'runtime':meta,'wall_seconds':round(time.monotonic()-t,3),'verification':result,'inference_metering':'unavailable in current-chat relay','recipe':recipe['id'],'artifacts':[{ 'name':p.name,'sha256':sha(p)} for p in [artifact] if p.is_file()]})
+ receipt={'status':'CANCELLED' if cancel.exists() else receipt_status(recipe,verified),'runtime_exit':rc,'source_unchanged':unchanged,'runtime':meta,'wall_seconds':round(time.monotonic()-t,3),'verification':result,'inference_metering':'unavailable in current-chat relay','recipe':recipe['id'],'artifacts':[{ 'name':p.name,'sha256':sha(p)} for p in [artifact] if p.is_file()]}
+ if recipe.get('owner_review'):receipt['needs_owner_review']=recipe['owner_review']
+ write(root/'receipt.json',receipt)
 if __name__=='__main__':
  root=Path(sys.argv[1]).resolve()
  try:worker(root)

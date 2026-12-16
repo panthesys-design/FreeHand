@@ -1,0 +1,40 @@
+---
+name: sprite-working
+description: Construct, diagnose, assemble, animate and export source-faithful 2D sprites using proven component techniques. Select recipes by actual material, body family, view and action.
+metadata:
+  version: 2.72
+  status: WORKING_SUCCESSOR_CANDIDATE
+  scope: Brainworks sprite production; skill and isolated raster diagnostic
+---
+# Sprite Working
+
+## 2.72 — reconciled underarm construction
+The two parallel 2.66 builds had different bytes. Preserve both: [methodology parent](HISTORY-2.66-METHODOLOGY.md) and [worker underarm parent](history/2.66-underarm/SKILL.md). Their shared 2.61 lineage is unchanged. Apply [underarm construction](references/UNDERARM-2.66.md) and [underarm appearance review](references/UNDERARM-APPEARANCE-2.72.md) for the specific moving underarm layer. The worker g02 closes part of the armpit notch, not the whole shoulder; g03 tone/ink edits remain visually rejected. Neither is a motion or production pass.
+
+Objective: one visually acceptable, working character, not a passing metric or a new framework. This compact entrypoint routes to the full governing instructions, not a replacement for them. Exact prior entrypoint: [2.61 full instructions and evidence history](HISTORY-2.61.md). Read the relevant existing rule sections and recipe before executing; all existing source, direction, ownership, topology, acceptance, authorization and retired-route constraints remain effective. If a route or historical condition is unclear, read the full parent. Do not infer that a referenced experiment is installed or approved.
+
+## Start here
+1. Reconcile latest main and active worker lineage, prior attempts, source hashes, task and actual approval. Load current PE and Code Aid where applicable. Do not duplicate assigned work. Freeze original source and unrelated layers.
+2. Declare character/view, anatomical and screen sides, intended motions/pose targets, native pixel dimensions and maximum display size; use [direction contract](references/DIRECTION-AND-COMPONENT-ISOLATION-2.11.md), [image specs](references/SPRITE-IMAGE-SPECS.md), [motion envelope](references/MOTION-ENVELOPE-2.26.md) and [flow rules](references/FLOW-RULES-2.41.md). Check landmarks rather than cut edges, explicit pivots and actual source ownership. A diagnostic angle is not an anatomy limit.
+3. Apply [artistic construction and repair](references/ARTISTIC-CONSTRUCTION-2.66.md): assess master fitness; cut only necessary parts; select joint/material treatment; diagnose cause before repair; test an isolated replacement. These five additions are proposed production heuristics, not new measured algorithm capabilities.
+4. Build visible segmentation, refine alpha if needed, then separately author concealed overlap. Preserve source-scale, registered coordinates, owner masks and original visible RGBA; distinguish soft alpha, actual missing material and legitimate negative space. No arbitrary resize, mirror, fallback crop, invented hidden source, or detached scraps. No generative redraw masquerading as source recovery.
+5. Assemble at rest; inspect full-resolution parts and full character beside source, at actual display size (include 256px comparison when applicable) and relevant backgrounds. Use existing rest source coverage, registered poses and held-out samples. Freeze other layers and transforms for repair; keep matched controls and failures. Metrics report; images decide. Do not suppress an intended motion merely to pass. Checks can guide exploration, but no failing required acceptance check becomes a PASS.
+6. Use smallest visually sufficient rig. Native skeletal targets first, rigid cutouts first where sufficient, localized mesh only when needed, selective reachable IK/contact, secondary motion later. Qualify individual layers and rest before a bounded integrated idle; then walk/reaction and actual engine playback. Do not treat numerical geometry, a static composite, headless import or isolated component as whole sprite acceptance.
+7. Save actual outputs/receipts, exact source/recipe identity, defects, alternatives, scope and next action. Do not repeat a failed class without changed hypothesis. Increment build for substantive skill changes, publish scoped branch, test, merge when qualified and verify main readback; preserve historical bytes. No live install, public art transfer, spending or production promotion without authority.
+
+## Route table (load only relevant instructions plus their prerequisites)
+| Task | Read |
+|---|---|
+| Master / part intake | [artistic construction](references/ARTISTIC-CONSTRUCTION-2.66.md), [flow](references/FLOW-RULES-2.41.md), [source fidelity](references/SOURCE-FIDELITY-AND-RETIRED-LINEAGE.md), [source map](references/SOURCE-MAP.md), [image specs](references/SPRITE-IMAGE-SPECS.md) |
+| Visible restore / matte | [source restoration](references/SOURCE-RESTORATION-AND-HIDDEN-ART.md), [matting 2.61](references/ALPHA-MATTING-2.61.md), [source coverage](references/SOURCE-COVERAGE-2.21.md) |
+| Hidden material / layer repair | [contour 2.46](references/CONTOUR-COMPLETION-2.46.md), [rest overlap](references/REST-OVERLAP-2.24.md), [isolation](references/LAYER-ISOLATION-2.25.md), [masked edit](references/MASKED-EDIT-2.22.md), [guided materials](references/GUIDED-MATERIAL-2.23.md) |
+| Shoulder / attachment | [shoulder raise 2.51](references/SHOULDER-RAISE-2.51.md), [point attachment 2.56](references/POINT-ATTACHMENT-2.56.md), [native skeletal authority](references/SKELETAL-MOTION-AUTHORITY-2.12.md) |
+| Direction / motion | [direction](references/DIRECTION-AND-COMPONENT-ISOLATION-2.11.md), [real art](references/REAL-ART-DIRECTION-2.14.md), [native skeletal authority](references/SKELETAL-MOTION-AUTHORITY-2.12.md) |
+| Mesh / deformation | [ARAP](references/RIN-ARAP-2.09.md), [rigid integrity](references/RIN-RIGID-ACCESSORY-2.10.md), [interior handles](references/INTERIOR-HANDLES-2.15.md), [temporal](references/TEMPORAL-TOPOLOGY-2.16.md), [mesh QA](references/COMPONENT-QA-2.17.md), [boundary](references/SOURCE-BOUNDARY-2.18.md), [CDT](references/CDT-BOUNDARY-2.19.md), [locality](references/GRAPH-LOCALITY-2.20.md) |
+| Face / lipsync / FreeHand | [FreeHand recipes](references/VERIFIED-RECIPES-FREEHAND-0.1.99.md), [profile jaw](references/FREEHAND-C03-PROFILE-JAW.md), [construction candidate](references/FREEHAND-CONSTRUCTION-CANDIDATE.md), [model/tool](references/MODEL-AND-TOOL-INTEGRATION-2.13.md) |
+| Any native route / export / behavior | [verified recipes](references/VERIFIED-RECIPES.md), [registry](references/TECHNIQUE-REGISTRY.csv), [image specs](references/SPRITE-IMAGE-SPECS.md), relevant sections of [parent history](HISTORY-2.61.md). Check route-specific input, action, fps, loop, dependencies, provider limits and retired status before use. |
+
+## Scope of newly recovered worker evidence
+2.41--2.61 references and their skill-local helper snapshots are pinned from Claude's branch. They are not a deployment of construction-lab or a merge of compiler repairs. Use verified fixture-specific settings only in their validated context: e.g. 256px is a review size not universal resolution, 60deg shoulder transition and r8 are fixture observations not anatomical rules, matting limits are donor-specific. Sophia collar seam c05 scoped improvement does not qualify the moving cap, underarm, hair or full sprite. Inspect current worker evidence before continuing. Source branches and receipts are in build-receipt.json. Do not treat Spiritus as runnable or FreeHand local recipe proof as mobile proof.
+
+For actual image prompts use the separate candidate Sprite Animation Request 0.1.0 at ../sprite-animation-request-0.1.0/SKILL.md (main 0c56170). It owns bounded single-asset request writing, reference selection and separation of controller metadata from artist prompts; Sprite Working owns intake, construction and acceptance. Its recorded parent 2.26 is historical; reconcile current Sprite Working before use. Preserve the Witness request failure evidence; no companion installation or production acceptance claimed.

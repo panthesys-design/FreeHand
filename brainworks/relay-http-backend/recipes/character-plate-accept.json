@@ -1,0 +1,86 @@
+{
+  "id": "character-plate-accept",
+  "kind": "work",
+  "domain": "character_plate",
+  "task": "Character plates for the demo contract. Run show_contract and show_paths first. Follow the sprite skill in this recipe and the contract: one character figure per grid cell, one pose per cell in contract order, transparent background, no scenery, canvas size exactly as the contract says. Save the PNG plate files into the inbox folder named in plate_paths.json. Then run intake, then list_candidate. Write submission.md (file_id submission.md) naming each pose id from the contract and what you generated. Then finish with a final message. STAND-IN NOTE: the skill is a stand-in (sprite-working 2.72 underarm draft) until the owner's 2.8x skill is located. The owner checks decide; the relay approves nothing.",
+  "done_when": "The mechanical checks pass (skill_usage notes check, files, canvas, background, pose_count) and the plate files are copied to review-pending only. Identity vs reference and pose correctness need Brian's review. Nothing is approved by the relay.",
+  "skill": {
+    "name": "sprite-working",
+    "file": "skills/sprite-working/SKILL.md",
+    "sha256": "1e7d7f879e7c00af7c5a99610d7664ea7446bbcf1e3c3260f190284b7a47d9b4"
+  },
+  "editable": [
+    "submission.md"
+  ],
+  "sources": [
+    {
+      "relay_relative": "fixtures/character-plate-demo/contract.json",
+      "destination": "contract.json",
+      "sha256": "cd1855e376a518083eedbdd793331fed05e56d60c00af23471679b80c5d7fb78"
+    },
+    {
+      "relay_relative": "plate_check.py",
+      "destination": "plate_check.py",
+      "sha256": "86e7bdd14f1e659ac219f745e8478953e237f33345a0988546fe650ce50245af"
+    }
+  ],
+  "trusted_script": {
+    "file": "plate_check.py",
+    "destination": "plate_check.py",
+    "sha256": "86e7bdd14f1e659ac219f745e8478953e237f33345a0988546fe650ce50245af"
+  },
+  "commands": [
+    {
+      "id": "show_contract",
+      "command": "cat contract.json"
+    },
+    {
+      "id": "show_paths",
+      "command": "cat plate_paths.json"
+    },
+    {
+      "id": "intake",
+      "command": "python -I -B plate_check.py intake"
+    },
+    {
+      "id": "list_candidate",
+      "command": "python -I -B plate_check.py list"
+    },
+    {
+      "id": "show_submission",
+      "command": "cat submission.md"
+    }
+  ],
+  "checks": [
+    {
+      "id": "skill_usage",
+      "command": "python -I -B plate_check.py skill_usage"
+    },
+    {
+      "id": "files",
+      "command": "python -I -B plate_check.py files"
+    },
+    {
+      "id": "canvas",
+      "command": "python -I -B plate_check.py canvas"
+    },
+    {
+      "id": "background",
+      "command": "python -I -B plate_check.py background"
+    },
+    {
+      "id": "pose_count",
+      "command": "python -I -B plate_check.py pose_count"
+    }
+  ],
+  "owner_review": [
+    "identity_vs_reference",
+    "pose_correctness"
+  ],
+  "promote": true,
+  "limits": {
+    "max_turns": 12,
+    "bash_timeout_s": 120,
+    "decision_timeout_s": 600
+  }
+}
