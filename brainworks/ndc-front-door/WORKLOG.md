@@ -11,7 +11,7 @@
   - [x] 3b.3 Write requirements file, sections 1-6, "Minimum the front door must do", "Unverified / conflicting"
   - [x] 3b.4 Commit and push
 - [ ] 3c. Build front door (only after 3b committed)
-  - [ ] 3c.1 Write tests first (tests/*.test.mjs) for auth, redirect, PKCE, allowlist, secrets-in-log, default config
+  - [x] 3c.1 Write tests first (tests/*.test.mjs) for auth, redirect, PKCE, allowlist, secrets-in-log, default config
   - [ ] 3c.2 Implement front-door.mjs (init, run, OAuth endpoints, proxy, allowlist, logging)
   - [ ] 3c.3 Example configs: allow-readonly.example.json, allow-all.example.json; default config allows nothing
   - [ ] 3c.4 README.md with "going public" section
@@ -27,3 +27,4 @@
 - Step 3b.2 done. Tailscale Funnel: ports 443/8443/10000 only; HTTPS + MagicDNS + funnel node attribute; proxy target only http://127.0.0.1. Whether a Funnel URL is accepted for a ChatGPT connector is NOT stated in docs: unverified, needs live test.
 - Step 3b.3 done. Wrote CHATGPT-CONNECTOR-REQUIREMENTS.md (sections 1-6, Minimum list, Unverified list). GET /mcp handling not documented by OpenAI (405 idea labelled from memory). Redirect URIs: https://chatgpt.com/connector_platform_oauth_redirect and https://chatgpt.com/connector/oauth/{callback_id}.
 - Step 3b.4 committed and pushed (see commit below). Next: 3c.1 write tests first. DESIGN NOTE for 3c: front door must do OAuth itself (DCR via registration_endpoint, PKCE S256, RFC 9207 iss), since static bearer is not accepted by ChatGPT.
+- Step 3c.1 done. Wrote tests/harness.mjs (mock upstream, spawns front-door.mjs as child process) and tests/front-door.test.mjs (29 tests). Red run before any code: `node --test brainworks/ndc-front-door/tests/*.test.mjs` -> tests 29, pass 1, fail 28. The 1 pass ("init refuses mismatched passphrase") is vacuous: the program does not exist yet, so it exits nonzero. Next: 3c.2 implement front-door.mjs. Design: OAuth in front door (DCR via /register, PKCE S256, RFC 9207 iss, single-use codes, rotating refresh tokens, tokens stored as sha256 hashes in state.json 0600), scrypt passphrase hash in config.json, allowlist only from FRONT_DOOR_ALLOWLIST (unset = empty).
