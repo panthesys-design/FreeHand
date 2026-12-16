@@ -65,7 +65,7 @@ export function startMockUpstream({ tools = DEFAULT_TOOLS } = {}) {
       resolve({
         url: `http://127.0.0.1:${server.address().port}/mcp`,
         seen,
-        close: () => new Promise((r) => server.close(r)),
+        close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }),
       });
     });
   });

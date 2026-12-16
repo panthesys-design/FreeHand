@@ -12,8 +12,8 @@
   - [x] 3b.4 Commit and push
 - [ ] 3c. Build front door (only after 3b committed)
   - [x] 3c.1 Write tests first (tests/*.test.mjs) for auth, redirect, PKCE, allowlist, secrets-in-log, default config
-  - [ ] 3c.2 Implement front-door.mjs (init, run, OAuth endpoints, proxy, allowlist, logging)
-  - [ ] 3c.3 Example configs: allow-readonly.example.json, allow-all.example.json; default config allows nothing
+  - [x] 3c.2 Implement front-door.mjs (init, run, OAuth endpoints, proxy, allowlist, logging)
+  - [x] 3c.3 Example configs: allow-readonly.example.json, allow-all.example.json; default config allows nothing
   - [ ] 3c.4 README.md with "going public" section
   - [ ] 3c.5 Run tests, record result line here
   - [ ] 3c.6 Mutation checks: auth check, redirect allowlist, tool allowlist (disable -> test fails -> restore)
@@ -28,3 +28,7 @@
 - Step 3b.3 done. Wrote CHATGPT-CONNECTOR-REQUIREMENTS.md (sections 1-6, Minimum list, Unverified list). GET /mcp handling not documented by OpenAI (405 idea labelled from memory). Redirect URIs: https://chatgpt.com/connector_platform_oauth_redirect and https://chatgpt.com/connector/oauth/{callback_id}.
 - Step 3b.4 committed and pushed (see commit below). Next: 3c.1 write tests first. DESIGN NOTE for 3c: front door must do OAuth itself (DCR via registration_endpoint, PKCE S256, RFC 9207 iss), since static bearer is not accepted by ChatGPT.
 - Step 3c.1 done. Wrote tests/harness.mjs (mock upstream, spawns front-door.mjs as child process) and tests/front-door.test.mjs (29 tests). Red run before any code: `node --test brainworks/ndc-front-door/tests/*.test.mjs` -> tests 29, pass 1, fail 28. The 1 pass ("init refuses mismatched passphrase") is vacuous: the program does not exist yet, so it exits nonzero. Next: 3c.2 implement front-door.mjs. Design: OAuth in front door (DCR via /register, PKCE S256, RFC 9207 iss, single-use codes, rotating refresh tokens, tokens stored as sha256 hashes in state.json 0600), scrypt passphrase hash in config.json, allowlist only from FRONT_DOOR_ALLOWLIST (unset = empty).
+- Step 3c.2 done (resumed after usage-limit reset). front-door.mjs written: init (scrypt passphrase hash, 0600 config, chatgpt.com-only redirect list, min 12 chars, no overwrite without --force), run (OAuth: /register DCR, /authorize GET form + POST passphrase, PKCE S256, RFC 9207 iss, single-use codes, rotating refresh, tokens stored as sha256 in state.json 0600), /mcp (bearer check, per-token rate limit, body cap, GET->405, method allowlist, tools/call allowlist, batch refused whole, tools/list filtered incl. SSE, upstream bearer from file, fail closed), append-only access log.
+- Test fixes: harness mock upstream now calls closeAllConnections() before close (keep-alive sockets hung the run). First run after that: 29 tests, the 14 failures were all missing example files (ENOENT), which are created in 3c.3.
+- Test result (3c.2, after examples): `node --test brainworks/ndc-front-door/tests/*.test.mjs` -> tests 29, pass 29, fail 0, duration ~5.2 s.
+- Next: commit 3c.2 (front-door.mjs, tests, harness, .gitignore), then 3c.3 commit (example configs). Then 3c.4 README.
