@@ -63,6 +63,64 @@ def sha_of(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
+def write_raw_png(path, w_, h, ctype, depth, rows, extra=()):
+    """Write a PNG from already-packed scanlines (filter 0). extra: (chunk_kind, data) placed before IDAT."""
+    raw = bytearray()
+    for row in rows:
+        raw.append(0)
+        raw += row
+    ihdr = struct.pack('>IIBBBBB', w_, h, depth, ctype, 0, 0, 0)
+    chunks = [chunk(b'IHDR', ihdr)] + [chunk(k, d) for k, d in extra]
+    chunks += [chunk(b'IDAT', zlib.compress(bytes(raw), 6)), chunk(b'IEND', b'')]
+    Path(path).write_bytes(b'\x89PNG\r\n\x1a\n' + b''.join(chunks))
+
+
+def palette_plate(path, W, H, rects):
+    """Palette image: index 0 = transparent background (tRNS alpha 0), index 1 = opaque red figure."""
+    rows = []
+    for y in range(H):
+        row = bytearray(W)
+        for x in range(W):
+            row[x] = 1 if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in rects) else 0
+        rows.append(bytes(row))
+    write_raw_png(path, W, H, 3, 8, rows, extra=[(b'PLTE', bytes([0, 0, 0, 200, 40, 40])), (b'tRNS', bytes([0]))])
+
+
+def rgba16_plate(path, W, H, px):
+    """16-bit RGBA: every 8-bit value v is stored as v*257, so the high byte is v."""
+    rows = []
+    for y in range(H):
+        row = bytearray()
+        for x in range(W):
+            for v in px(x, y):
+                row += struct.pack('>H', v * 257)
+        rows.append(bytes(row))
+    write_raw_png(path, W, H, 6, 16, rows)
+
+
+def noisy(px):
+    """Faint alpha-5 specks scattered over every background pixel, including the border and the seams."""
+    def out(x, y):
+        v = px(x, y)
+        if v[3] == 0 and (x * 7 + y * 13) % 11 == 0:
+            return (10, 10, 10, 5)
+        return v
+    return out
+
+
+def with_shadows(blobs):
+    """Each cell gets its figure plus a detached elliptical shadow (about 16% of the figure, not touching it)."""
+    def px(x, y):
+        for x0, y0, x1, y1 in blobs:
+            if x0 <= x < x1 and y0 <= y < y1:
+                return (200, 40, 40, 255)
+        for k in range(4):
+            if ((x - (128 + 256 * k)) / 50.0) ** 2 + ((y - 204) / 10.0) ** 2 <= 1.0:
+                return (60, 60, 60, 255)
+        return (0, 0, 0, 0)
+    return px
+
+
 class Plate(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -189,11 +247,95 @@ class Plate(unittest.TestCase):
         for cid in ('files', 'canvas', 'background', 'pose_count'):
             self.assertEqual(self.checked_sha(cid), receipt['files']['plate_01.png'], cid)
 
-    def test_attempts_refuse_after_three_runs(self):
+    def state_path(self):
+        return w.plate_state_path(w.read(self.work / 'contract.json'), w.plate_pin(self.r, BASE))
+
+    def test_verified_run_does_not_count_an_attempt(self):
+        res = self.run_inbox({'plate_01.png': lambda p: write_png(p, 1024, 256, blob_scene(cell_blobs(4)))})
+        self.assertTrue(res['verified'], res)
+        self.assertFalse(w.record_attempts(self.r, self.root, self.work, res))
+        self.assertFalse(self.state_path().exists())
+
+    def test_empty_candidate_does_not_count_an_attempt(self):
+        self.submit()
+        res = self.finish()
+        self.assertFalse(res['verified'])
+        self.assertFalse(w.record_attempts(self.r, self.root, self.work, res))
+        self.assertFalse(self.state_path().exists())
+
+    def test_failed_run_counts_and_five_failures_exhaust(self):
+        write_png(self.inbox / 'plate_01.png', 1024, 256, blob_scene(cell_blobs(3)))
+        code, out = self.intake()
+        self.assertEqual(code, 0, out)
+        self.submit()
+        res = self.finish()
+        self.assertFalse(res['verified'])
         self.assertIsNone(w.recipe_problem(self.r, BASE))
-        for _ in range(3):
-            w.record_attempts(self.r)
-        self.assertIn('PLATE_ATTEMPTS_EXHAUSTED', w.recipe_problem(self.r, BASE))
+        for _ in range(5):
+            self.assertTrue(w.record_attempts(self.r, self.root, self.work, res))
+        why = w.recipe_problem(self.r, BASE)
+        self.assertIn('PLATE_ATTEMPTS_EXHAUSTED', why)
+        self.assertIn(str(self.state_path()), why)
+
+    def test_default_attempt_limit_is_five(self):
+        self.assertEqual(w.read(CONTRACT)['max_attempts_per_pose'], 5)
+
+    def test_alpha_noise_does_not_fail_a_clean_plate(self):
+        res = self.run_inbox({'plate_01.png': lambda p: write_png(
+            p, 1024, 256, noisy(blob_scene(cell_blobs(4))))})
+        self.assertTrue(res['verified'], res)
+
+    def test_alpha_200_scenery_still_fails(self):
+        scenery = lambda x, y: (x % 256, y % 256, 128, 200)
+        res = self.run_inbox({'plate_01.png': lambda p: write_png(
+            p, 1024, 256, blob_scene(cell_blobs(4), scenery))})
+        self.assertFalse(res['verified'])
+        self.assertIn('BACKGROUND_NOT_TRANSPARENT', self.check_output(res, 'background'))
+
+    def test_large_figures_pass_with_default_background_share(self):
+        big = [(21 + 256 * k, 21, 235 + 256 * k, 235) for k in range(4)]
+        res = self.run_inbox({'plate_01.png': lambda p: write_png(p, 1024, 256, blob_scene(big))})
+        self.assertTrue(res['verified'], res)
+
+    def test_detached_shadow_is_an_attachment_not_a_figure(self):
+        res = self.run_inbox({'plate_01.png': lambda p: write_png(
+            p, 1024, 256, with_shadows(cell_blobs(4)))})
+        self.assertTrue(res['verified'], res)
+        self.assertIn('attachments: 4', self.check_output(res, 'pose_count'))
+
+    def test_two_same_size_figures_in_one_cell_fail(self):
+        blobs = cell_blobs(4) + [(172, 68, 252, 188)]
+        res = self.run_inbox({'plate_01.png': lambda p: write_png(p, 1024, 256, blob_scene(blobs))})
+        self.assertFalse(res['verified'])
+        self.assertIn('POSE_COUNT_WRONG', self.check_output(res, 'pose_count'))
+
+    def test_intake_skips_files_not_in_contract(self):
+        write_png(self.inbox / 'plate_01.png', 1024, 256, blob_scene(cell_blobs(4)))
+        (self.inbox / 'notes.txt').write_text('draft notes')
+        write_png(self.inbox / 'old.png', 64, 64, blob_scene([]))
+        code, out = self.intake()
+        self.assertEqual(code, 0, out)
+        self.assertIn('SKIPPED notes.txt (not in contract)', out)
+        self.assertIn('SKIPPED old.png (not in contract)', out)
+        self.assertEqual(sorted(os.listdir(self.work / 'candidate')), ['plate_01.png'])
+
+    def test_palette_with_trns_plate_passes(self):
+        rects = cell_blobs(4)
+        res = self.run_inbox({'plate_01.png': lambda p: palette_plate(p, 1024, 256, rects)})
+        self.assertTrue(res['verified'], res)
+
+    def test_16_bit_rgba_plate_passes(self):
+        res = self.run_inbox({'plate_01.png': lambda p: rgba16_plate(p, 1024, 256, blob_scene(cell_blobs(4)))})
+        self.assertTrue(res['verified'], res)
+
+    def test_skill_is_282_and_recipe_says_so(self):
+        skill = BASE / 'skills/sprite-working/SKILL.md'
+        self.assertEqual(sha_of(skill), 'b149e2d1e106f962d47dcdcf3d429a2fe0c3bdb688bcf1fe41ae5758c86ac546')
+        self.assertEqual(skill.stat().st_size, 104380)
+        r = w.read(RECIPE)
+        self.assertIn('sprite-working 2.82 (bbw-sprite-flow d2bd82f)', r['task'])
+        self.assertNotIn('stand-in', r['task'].lower())
+        self.assertEqual(r['skill']['sha256'], sha_of(skill))
 
     def promote_compliant(self):
         res = self.run_inbox({'plate_01.png': lambda p: write_png(p, 1024, 256, blob_scene(cell_blobs(4)))})
@@ -256,10 +398,11 @@ class Refusals(unittest.TestCase):
         for p in (BASE / 'recipes').glob('*.json'):
             self.assertNotIn('plate_approve', p.read_text(encoding='utf-8'), p.name)
 
-    def test_read_png_rejects_16_bit_and_interlaced(self):
+    def test_read_png_rejects_interlaced_and_palette_16_bit(self):
+        # 16-bit grey, RGB, grey+alpha and RGBA are now supported; palette at 16 bits is not a valid PNG.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        for kwargs in (dict(depth=16), dict(interlace=1)):
+        for kwargs in (dict(interlace=1), dict(depth=16, ctype=3)):
             with self.subTest(kwargs=kwargs):
                 path = Path(tmp.name) / 'x.png'
                 write_png(path, 8, 8, lambda x, y: (1, 2, 3), channels=3, **kwargs)

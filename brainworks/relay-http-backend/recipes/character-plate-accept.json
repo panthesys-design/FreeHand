@@ -2,12 +2,12 @@
   "id": "character-plate-accept",
   "kind": "work",
   "domain": "character_plate",
-  "task": "Character plates for the demo contract. Run show_contract and show_paths first. Follow the sprite skill in this recipe and the contract: one character figure per grid cell, one pose per cell in contract order, transparent background, no scenery, canvas size exactly as the contract says. Save the PNG plate files into the inbox folder named in plate_paths.json. Then run intake, then list_candidate. Write submission.md (file_id submission.md) naming each pose id from the contract and what you generated. Then finish with a final message. STAND-IN NOTE: the skill is a stand-in (sprite-working 2.72 underarm draft) until the owner's 2.8x skill is located. The owner checks decide; the relay approves nothing.",
+  "task": "Character plates for the demo contract. Run show_contract and show_paths first. Follow the sprite skill in this recipe and the contract: one character figure per grid cell, one pose per cell in contract order, transparent background, no scenery, canvas size exactly as the contract says. Save the PNG plate files into the inbox folder named in plate_paths.json. Then run intake, then list_candidate. Write submission.md (file_id submission.md) naming each pose id from the contract and what you generated. Then finish with a final message. Sprite skill: sprite-working 2.82 (bbw-sprite-flow d2bd82f). The owner checks decide; the relay approves nothing.",
   "done_when": "The mechanical checks pass (skill_usage notes check, files, canvas, background, pose_count) and the plate files are copied to review-pending only. Identity vs reference and pose correctness need Brian's review. Nothing is approved by the relay.",
   "skill": {
     "name": "sprite-working",
     "file": "skills/sprite-working/SKILL.md",
-    "sha256": "1e7d7f879e7c00af7c5a99610d7664ea7446bbcf1e3c3260f190284b7a47d9b4"
+    "sha256": "b149e2d1e106f962d47dcdcf3d429a2fe0c3bdb688bcf1fe41ae5758c86ac546"
   },
   "editable": [
     "submission.md"
@@ -16,18 +16,18 @@
     {
       "relay_relative": "fixtures/character-plate-demo/contract.json",
       "destination": "contract.json",
-      "sha256": "cd1855e376a518083eedbdd793331fed05e56d60c00af23471679b80c5d7fb78"
+      "sha256": "a63b375926e15821ecbab77add662126a9e3876c2076e129bd91d72e56695d45"
     },
     {
       "relay_relative": "plate_check.py",
       "destination": "plate_check.py",
-      "sha256": "be934c8bc276c66ddeadb5a42ae6a15ce2dbf01093f2e93ff2c62853d22eb6c4"
+      "sha256": "db8d5383bcce7185440917240ace4195db144bbf0d61b70a0a5997481bf9aebc"
     }
   ],
   "trusted_script": {
     "file": "plate_check.py",
     "destination": "plate_check.py",
-    "sha256": "be934c8bc276c66ddeadb5a42ae6a15ce2dbf01093f2e93ff2c62853d22eb6c4"
+    "sha256": "db8d5383bcce7185440917240ace4195db144bbf0d61b70a0a5997481bf9aebc"
   },
   "commands": [
     {

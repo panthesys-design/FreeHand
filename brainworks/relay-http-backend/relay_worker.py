@@ -100,16 +100,20 @@ def plate_problem(r,base):
  plates=c.get('plates') if isinstance(c.get('plates'),list) else []
  poses=[x for pl in plates if isinstance(pl,dict) for x in (pl.get('poses') or []) if isinstance(x,str)]
  att=plate_state(c,s)
- if any(att.get(x,0)>=c['max_attempts_per_pose'] for x in poses):return 'PLATE_ATTEMPTS_EXHAUSTED: revise the contract (new hash resets the counter)'
+ if any(att.get(x,0)>=c['max_attempts_per_pose'] for x in poses):return 'PLATE_ATTEMPTS_EXHAUSTED: %d failed runs used the limit of %d attempts per pose. To reset, delete this state file (a changed contract also starts a new counter): %s' % (c['max_attempts_per_pose'], c['max_attempts_per_pose'], plate_state_path(c,s))
  return None
-def record_attempts(recipe,base=BASE):
- """Worker only: count one finished run against every pose of the pinned contract."""
+def record_attempts(recipe,root,work,res,base=BASE):
+ """Worker only: count one failed run against every pose of the pinned contract. Counts only when the checks ran,
+ the run was not verified, and the candidate folder held at least one contract plate file. Returns True if counted."""
+ if not res.get('checks') or res.get('verified') is True:return False
  s=plate_pin(recipe,base);c=read(base/s['relay_relative'])
+ if not any((work/'candidate'/pl['file']).is_file() for pl in c['plates']):return False
  p=plate_state_path(c,s);p.parent.mkdir(parents=True,exist_ok=True)
  att=plate_state(c,s)
  for pl in c['plates']:
   for x in pl['poses']:att[x]=att.get(x,0)+1
  write(p,{'attempts':att})
+ return True
 def receipt_status(recipe,verified):
  if not verified:return 'INCOMPLETE'
  return 'ACCEPTED_PENDING_OWNER_REVIEW' if recipe.get('owner_review') else 'VERIFIED'
@@ -302,7 +306,7 @@ def worker(root):
   server.shutdown();server.server_close()
  is_work=recipe.get('kind')=='work'
  if is_work:result=finish_work(recipe,root,work,L,run=not cancel.exists() and rc==0)
- if is_work and recipe.get('domain')=='character_plate':record_attempts(recipe)
+ if is_work and recipe.get('domain')=='character_plate':record_attempts(recipe,root,work,result)
  unchanged=all(sha(FREE/s['runtime_relative'] if 'runtime_relative' in s else Path(s['source']))==s['sha256'] for s in sources)
  artifact=work/'verification.json'
  if not is_work:result=read(artifact) if artifact.is_file() else None

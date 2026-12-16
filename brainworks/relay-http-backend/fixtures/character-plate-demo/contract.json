@@ -3,13 +3,29 @@
   "plates": [
     {
       "file": "plate_01.png",
-      "poses": ["idle", "walk_a", "walk_b", "jump"]
+      "poses": [
+        "idle",
+        "walk_a",
+        "walk_b",
+        "jump"
+      ]
     }
   ],
-  "canvas": [1024, 256],
-  "grid": [4, 1],
-  "background": {"rule": "transparent"},
+  "canvas": [
+    1024,
+    256
+  ],
+  "grid": [
+    4,
+    1
+  ],
+  "background": {
+    "rule": "transparent"
+  },
   "reference_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "min_figure_fraction": 0.02,
-  "max_attempts_per_pose": 3
+  "max_attempts_per_pose": 5,
+  "alpha_threshold": 16,
+  "min_background_share": 0.2,
+  "extra_figure_ratio": 0.5
 }

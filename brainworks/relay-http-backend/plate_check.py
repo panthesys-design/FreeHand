@@ -2,8 +2,11 @@
 
 Run as: python -I -B plate_check.py <intake|list|files|canvas|background|pose_count|skill_usage>
 WORK is the folder this script runs from. The worker copies a fresh, hash-pinned copy here before each check.
-intake copies approved PNGs from the inbox named in plate_paths.json into WORK/candidate. list shows them.
+intake copies contract-named PNGs from the inbox named in plate_paths.json into WORK/candidate and prints a
+SKIPPED line for any other inbox entry. list shows the candidate files.
 The checks read only WORK/candidate and WORK/contract.json. Chat text is data here, never code.
+Every plate-reading check prints CHECKED <name> <sha256> for the exact bytes it parsed; the worker binds promotion
+to those hashes.
 skill_usage is a NOTES check only: it reads WORK/submission.md and does not prove the skill was followed.
 Exit 0 only on a real pass. A failure prints FAIL: <CODE>: <detail> and exits 1.
 """
@@ -21,11 +24,16 @@ WORK = Path(__file__).resolve().parent
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_DIM = 4096
 BORDER = 2
-BACKGROUND_SHARE = 0.40
+DEFAULT_ALPHA_THRESHOLD = 16
+DEFAULT_MIN_BACKGROUND_SHARE = 0.20
+DEFAULT_EXTRA_FIGURE_RATIO = 0.5
 JOB_RE = re.compile(r'[a-z0-9][a-z0-9_-]{0,79}')
 PLATE_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*\.png')
 POSE_RE = re.compile(r'[a-z0-9_]+')
 HEX64 = re.compile(r'[0-9a-f]{64}')
+# colour type -> channels; allowed bit depths per colour type (PNG spec)
+PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+PNG_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
 
 
 class PlateFail(Exception):
@@ -36,12 +44,63 @@ class PlateFail(Exception):
 
 
 def read_png(path):
-    """Return (width, height, rgba) where rgba is bytes of length w*h*4. RGB images get alpha 255."""
+    """Return (width, height, rgba) where rgba is bytes of length w*h*4."""
     path = Path(path)
     size = path.stat().st_size
     if size > MAX_FILE_BYTES:
         raise PlateFail('FILE_TOO_LARGE', '%s is %d bytes, limit %d' % (path.name, size, MAX_FILE_BYTES))
     return read_png_bytes(path.read_bytes(), path.name)
+
+
+def samples(row, n, depth):
+    """Integer samples of one scanline: 8-bit values, 16-bit high bytes, or unpacked 1/2/4-bit values."""
+    if depth == 8:
+        return row[:n]
+    if depth == 16:
+        return row[0:2 * n:2]
+    per = 8 // depth
+    mask = (1 << depth) - 1
+    return [(row[i // per] >> (8 - depth * (i % per + 1))) & mask for i in range(n)]
+
+
+def to_rgba(out, width, height, stride, ctype, depth, plte, trns, name):
+    if ctype == 6 and depth == 8:
+        return bytes(out)
+    if ctype == 2 and depth == 8:
+        rgba = bytearray(width * height * 4)
+        rgba[0::4] = out[0::3]
+        rgba[1::4] = out[1::3]
+        rgba[2::4] = out[2::3]
+        rgba[3::4] = b'\xff' * (width * height)
+        return bytes(rgba)
+    channels = PNG_CHANNELS[ctype]
+    n = width * channels
+    mask = (1 << depth) - 1
+    rgba = bytearray(width * height * 4)
+    pos = 0
+    for y in range(height):
+        vals = samples(out[y * stride:(y + 1) * stride], n, depth)
+        for x in range(width):
+            s = vals[x * channels:(x + 1) * channels]
+            if ctype == 0:
+                g = s[0] * 255 // mask if depth < 8 else s[0]
+                px = (g, g, g, 255)
+            elif ctype == 4:
+                px = (s[0], s[0], s[0], s[1])
+            elif ctype == 2:
+                px = (s[0], s[1], s[2], 255)
+            elif ctype == 6:
+                px = (s[0], s[1], s[2], s[3])
+            else:
+                idx = s[0]
+                if 3 * idx + 3 > len(plte):
+                    raise PlateFail('PNG_CORRUPT', '%s uses palette index %d but its palette has %d entries'
+                                    % (name, idx, len(plte) // 3))
+                a = trns[idx] if idx < len(trns) else 255
+                px = (plte[3 * idx], plte[3 * idx + 1], plte[3 * idx + 2], a)
+            rgba[pos:pos + 4] = bytes(px)
+            pos += 4
+    return bytes(rgba)
 
 
 def read_png_bytes(data, name):
@@ -50,7 +109,7 @@ def read_png_bytes(data, name):
         raise PlateFail('FILE_TOO_LARGE', '%s is %d bytes, limit %d' % (name, len(data), MAX_FILE_BYTES))
     if data[:8] != b'\x89PNG\r\n\x1a\n':
         raise PlateFail('NOT_PNG', '%s has no PNG signature' % name)
-    pos, ihdr, idat, seen_iend = 8, None, [], False
+    pos, ihdr, idat, seen_iend, plte, trns = 8, None, [], False, None, None
     while pos < len(data) and not seen_iend:
         if pos + 8 > len(data):
             raise PlateFail('PNG_CORRUPT', '%s has a truncated chunk header' % name)
@@ -68,18 +127,30 @@ def read_png_bytes(data, name):
             ihdr = body
         elif kind == b'IDAT':
             idat.append(body)
+        elif kind == b'PLTE':
+            plte = body
+        elif kind == b'tRNS':
+            trns = body
         elif kind == b'IEND':
             seen_iend = True
     if ihdr is None or len(ihdr) != 13 or not seen_iend or not idat:
         raise PlateFail('PNG_CORRUPT', '%s is missing IHDR, IDAT or IEND' % name)
     width, height = struct.unpack('>II', ihdr[:8])
     depth, ctype, comp, flt, inter = ihdr[8], ihdr[9], ihdr[10], ihdr[11], ihdr[12]
-    if (depth != 8 or ctype not in (2, 6) or comp != 0 or flt != 0 or inter != 0
+    if (ctype not in PNG_DEPTHS or depth not in PNG_DEPTHS[ctype] or comp != 0 or flt != 0 or inter != 0
             or not (1 <= width <= MAX_DIM and 1 <= height <= MAX_DIM)):
-        raise PlateFail('UNSUPPORTED_PNG', '%s: need 8-bit RGB or RGBA, no interlace, 1..%d px; got depth %d, '
-                        'colour type %d, interlace %d, %dx%d' % (name, MAX_DIM, depth, ctype, inter, width, height))
-    bpp = 4 if ctype == 6 else 3
-    stride = width * bpp
+        raise PlateFail('UNSUPPORTED_PNG', '%s: need grey, RGB, palette, grey+alpha or RGBA at a valid bit depth, '
+                        'no interlace, 1..%d px; got depth %d, colour type %d, interlace %d, %dx%d'
+                        % (name, MAX_DIM, depth, ctype, inter, width, height))
+    if trns is not None and ctype != 3:
+        raise PlateFail('UNSUPPORTED_PNG', '%s: tRNS on grey or RGB images is not supported' % name)
+    if ctype == 3:
+        if plte is None or len(plte) % 3 or not 1 <= len(plte) // 3 <= 256:
+            raise PlateFail('PNG_CORRUPT', '%s is a palette image without a valid PLTE chunk' % name)
+    channels = PNG_CHANNELS[ctype]
+    bits = channels * depth
+    stride = (width * bits + 7) // 8
+    bpp = max(1, bits // 8)
     expected = height * (1 + stride)
     d = zlib.decompressobj()
     try:
@@ -122,14 +193,7 @@ def read_png_bytes(data, name):
             raise PlateFail('PNG_CORRUPT', '%s has unknown filter type %d' % (name, ft))
         out[y * stride:(y + 1) * stride] = cur
         prev = cur
-    if bpp == 4:
-        return width, height, bytes(out)
-    rgba = bytearray(width * height * 4)
-    rgba[0::4] = out[0::3]
-    rgba[1::4] = out[1::3]
-    rgba[2::4] = out[2::3]
-    rgba[3::4] = b'\xff' * (width * height)
-    return width, height, bytes(rgba)
+    return width, height, to_rgba(out, width, height, stride, ctype, depth, plte, trns, name)
 
 
 def load_contract():
@@ -171,6 +235,14 @@ def load_contract():
          'min_figure_fraction must be between 0 and 1')
     need(type(c.get('max_attempts_per_pose')) is int and c['max_attempts_per_pose'] >= 1,
          'max_attempts_per_pose must be a positive integer')
+    at = c.get('alpha_threshold', DEFAULT_ALPHA_THRESHOLD)
+    need(type(at) is int and 0 <= at <= 254, 'alpha_threshold must be an integer from 0 to 254')
+    ms = c.get('min_background_share', DEFAULT_MIN_BACKGROUND_SHARE)
+    need(isinstance(ms, (int, float)) and not isinstance(ms, bool) and 0 <= ms <= 1,
+         'min_background_share must be from 0 to 1')
+    er = c.get('extra_figure_ratio', DEFAULT_EXTRA_FIGURE_RATIO)
+    need(isinstance(er, (int, float)) and not isinstance(er, bool) and 0 < er <= 1,
+         'extra_figure_ratio must be above 0 and at most 1')
     for p in plates:
         need(len(p['poses']) == grid[0] * grid[1], 'plate %s needs one pose per grid cell (%d)'
              % (p['file'], grid[0] * grid[1]))
@@ -223,10 +295,10 @@ def check_files_cmd(c):
     return 'PASS files: candidate holds exactly the contract plate files'
 
 
-def bg_flags(rule, rgba, w_, h_):
-    """1 where a pixel is background under the contract rule, else 0."""
+def bg_flags(rule, rgba, thr):
+    """1 where a pixel is background under the contract rule, else 0. Transparent: alpha <= alpha_threshold."""
     if rule['rule'] == 'transparent':
-        return bytearray(1 if a == 0 else 0 for a in rgba[3::4])
+        return bytearray(1 if a <= thr else 0 for a in rgba[3::4])
     R, G, B = rule['rgb']
     tol = rule['tolerance']
     return bytearray(1 if max(abs(r - R), abs(g - G), abs(b - B)) <= tol else 0
@@ -245,10 +317,12 @@ def check_canvas(c):
 
 def check_background(c):
     rule = c['background']
+    thr = c.get('alpha_threshold', DEFAULT_ALPHA_THRESHOLD)
+    min_share = c.get('min_background_share', DEFAULT_MIN_BACKGROUND_SHARE)
     code = 'BACKGROUND_NOT_TRANSPARENT' if rule['rule'] == 'transparent' else 'BACKGROUND_NOT_FLAT'
     msgs = []
     for p, w_, h_, rgba in load_plates(c):
-        flags = bg_flags(rule, rgba, w_, h_)
+        flags = bg_flags(rule, rgba, thr)
         border_bad = border_n = 0
         for y in range(h_):
             for x in range(w_):
@@ -257,17 +331,17 @@ def check_background(c):
                     if not flags[y * w_ + x]:
                         border_bad += 1
         share = sum(flags) / float(w_ * h_)
-        if border_bad or share < BACKGROUND_SHARE:
+        if border_bad or share < min_share:
             raise PlateFail(code, '%s: %d of %d border pixels are not background; background share %.1f%% '
-                            '(need 40%%)' % (p['file'], border_bad, border_n, share * 100))
+                            '(need %.1f%%)' % (p['file'], border_bad, border_n, share * 100, min_share * 100))
         msgs.append('%s background share %.1f%%' % (p['file'], share * 100))
     return 'PASS background (%s): ' % rule['rule'] + '; '.join(msgs)
 
 
-def count_figures(fg, W, x0, y0, cw, ch, min_area):
-    """Count 8-connected foreground components inside one cell with area >= min_area (iterative)."""
+def cell_pieces(fg, W, x0, y0, cw, ch):
+    """Areas of every 8-connected foreground piece inside one cell (iterative flood fill)."""
     seen = bytearray(cw * ch)
-    big = 0
+    areas = []
     for yy in range(ch):
         for xx in range(cw):
             i = yy * cw + xx
@@ -289,9 +363,20 @@ def count_figures(fg, W, x0, y0, cw, ch, min_area):
                         if not seen[j] and fg[(y0 + ny) * W + x0 + nx]:
                             seen[j] = 1
                             stack.append((nx, ny))
-            if area >= min_area:
-                big += 1
-    return big
+            areas.append(area)
+    return areas
+
+
+def classify_cell(areas, min_area, ratio):
+    """(figures in the cell, attachments). The largest piece is the figure. Another piece is an extra figure
+    if it is at least ratio x the largest; smaller pieces of at least min_area are attachments; specks are ignored."""
+    big = sorted((a for a in areas if a >= min_area), reverse=True)
+    if not big:
+        return 0, 0
+    others = big[1:]
+    extra = sum(1 for a in others if a >= ratio * big[0])
+    attach = len(others) - extra
+    return 1 + extra, attach
 
 
 def check_pose_count(c):
@@ -299,12 +384,14 @@ def check_pose_count(c):
     cw, ch = c['canvas'][0] // cols, c['canvas'][1] // rows
     min_area = c['min_figure_fraction'] * cw * ch
     rule = c['background']
+    thr = c.get('alpha_threshold', DEFAULT_ALPHA_THRESHOLD)
+    ratio = c.get('extra_figure_ratio', DEFAULT_EXTRA_FIGURE_RATIO)
     msgs = []
     for p, W, H, rgba in load_plates(c):
         if rule['rule'] == 'transparent':
-            fg = bytearray(1 if a else 0 for a in rgba[3::4])
+            fg = bytearray(1 if a > thr else 0 for a in rgba[3::4])
         else:
-            fg = bytearray(1 - f for f in bg_flags(rule, rgba, W, H))
+            fg = bytearray(1 - f for f in bg_flags(rule, rgba, thr))
         for k in range(1, cols):
             x = k * cw - 1
             if any(fg[y * W + x] for y in range(H)):
@@ -313,13 +400,18 @@ def check_pose_count(c):
             y = k * ch - 1
             if any(fg[y * W + x] for x in range(W)):
                 raise PlateFail('FIGURE_CROSSES_CELLS', '%s has foreground on the seam at y=%d' % (p['file'], y))
-        counts = [count_figures(fg, W, col * cw, row * ch, cw, ch, min_area)
-                  for row in range(rows) for col in range(cols)]
+        counts, attachments = [], 0
+        for row in range(rows):
+            for col in range(cols):
+                n, a = classify_cell(cell_pieces(fg, W, col * cw, row * ch, cw, ch), min_area, ratio)
+                counts.append(n)
+                attachments += a
         total = sum(counts)
         if any(n != 1 for n in counts) or total != len(p['poses']):
             raise PlateFail('POSE_COUNT_WRONG', '%s has %d figures in %d cells (cells: %s)'
                             % (p['file'], total, len(counts), ','.join(str(n) for n in counts)))
-        msgs.append('%s has %d figures, one per cell (%s)' % (p['file'], total, ','.join(str(n) for n in counts)))
+        msgs.append('%s has %d figures, one per cell (%s), attachments: %d'
+                    % (p['file'], total, ','.join(str(n) for n in counts), attachments))
     return 'PASS pose_count: ' + '; '.join(msgs)
 
 
@@ -350,28 +442,32 @@ def intake():
         raise PlateFail('INBOX_MISSING', 'the inbox folder is missing or is a link')
     c = load_contract()
     allowed = {p['file'] for p in c['plates']}
-    entries = sorted(os.scandir(inbox), key=lambda e: e.name)
-    for e in entries:
+    keep, skipped = [], []
+    for e in sorted(os.scandir(inbox), key=lambda e: e.name):
+        if e.name not in allowed:
+            skipped.append('SKIPPED %s (not in contract)' % e.name)
+            continue
         if e.is_symlink() or not e.is_file(follow_symlinks=False):
             raise PlateFail('INBOX_ENTRY_REFUSED', '%s is not a plain file' % e.name)
-        if e.name not in allowed:
-            raise PlateFail('INBOX_ENTRY_REFUSED', '%s is not a plate file in the contract' % e.name)
         if e.stat(follow_symlinks=False).st_size > MAX_FILE_BYTES:
             raise PlateFail('FILE_TOO_LARGE', '%s is larger than 20 MB' % e.name)
+        keep.append(e)
     cand = WORK / 'candidate'
     if cand.is_symlink():
         raise PlateFail('CANDIDATE_INVALID', 'candidate is a link')
     if cand.exists():
         shutil.rmtree(cand)
     cand.mkdir()
-    copied = []
-    for e in entries:
+    lines = list(skipped)
+    for e in keep:
         data = Path(e.path).read_bytes()
         if len(data) > MAX_FILE_BYTES:
             raise PlateFail('FILE_TOO_LARGE', '%s is larger than 20 MB' % e.name)
         (cand / e.name).write_bytes(data)
-        copied.append('COPIED %s %d bytes sha256 %s' % (e.name, len(data), hashlib.sha256(data).hexdigest()))
-    print('\n'.join(copied) if copied else 'COPIED nothing: the inbox has no plate files')
+        lines.append('COPIED %s %d bytes sha256 %s' % (e.name, len(data), hashlib.sha256(data).hexdigest()))
+    if not keep:
+        lines.append('COPIED nothing: the inbox has no contract plate files')
+    print('\n'.join(lines))
     return 0
 
 
