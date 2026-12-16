@@ -154,6 +154,41 @@ class Plate(unittest.TestCase):
         self.assertIn('background', res['failed_checks'])
         self.assertIn('BACKGROUND_NOT_TRANSPARENT', self.check_output(res, 'background'))
 
+    def checked_sha(self, check_id, name='plate_01.png'):
+        text = (self.root / ('check-%s.out' % check_id)).read_text(encoding='utf-8')
+        found = [ln.split(' ') for ln in text.splitlines() if ln.startswith('CHECKED ')]
+        found = [p for p in found if len(p) == 3 and p[1] == name]
+        self.assertEqual(len(found), 1, text)
+        return found[0][2]
+
+    def test_a_swap_after_checks_is_refused(self):
+        real = w.run_sh
+        shifted = [(x0 + 4, y0, x1 + 4, y1) for x0, y0, x1, y1 in cell_blobs(4)]
+
+        def swap_after_last_check(cmd, cwd, timeout, outf):
+            out = real(cmd, cwd, timeout, outf)
+            if cmd.endswith('pose_count'):
+                write_png(Path(cwd) / 'candidate' / 'plate_01.png', 1024, 256, blob_scene(shifted))
+            return out
+
+        write_png(self.inbox / 'plate_01.png', 1024, 256, blob_scene(cell_blobs(4)))
+        code, out = self.intake()
+        self.assertEqual(code, 0, out)
+        self.submit()
+        with patch.object(w, 'run_sh', swap_after_last_check):
+            res = self.finish()
+        self.assertFalse(res['verified'], res)
+        self.assertTrue(str(res.get('promote_error', '')).startswith('PLATE_CHANGED_AFTER_CHECKS'), res)
+        self.assertFalse((self.plate_root / 'review-pending' / 'demo-4pose' / self.root.name).exists())
+
+    def test_b_promoted_hashes_equal_checked_bytes(self):
+        res = self.run_inbox({'plate_01.png': lambda p: write_png(
+            p, 1024, 256, blob_scene(cell_blobs(4)))})
+        self.assertTrue(res['verified'], res)
+        receipt = w.read(Path(res['promoted_path']) / 'plate-receipt.json')
+        for cid in ('files', 'canvas', 'background', 'pose_count'):
+            self.assertEqual(self.checked_sha(cid), receipt['files']['plate_01.png'], cid)
+
     def test_attempts_refuse_after_three_runs(self):
         self.assertIsNone(w.recipe_problem(self.r, BASE))
         for _ in range(3):

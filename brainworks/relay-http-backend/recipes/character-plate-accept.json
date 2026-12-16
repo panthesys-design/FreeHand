@@ -21,13 +21,13 @@
     {
       "relay_relative": "plate_check.py",
       "destination": "plate_check.py",
-      "sha256": "86e7bdd14f1e659ac219f745e8478953e237f33345a0988546fe650ce50245af"
+      "sha256": "be934c8bc276c66ddeadb5a42ae6a15ce2dbf01093f2e93ff2c62853d22eb6c4"
     }
   ],
   "trusted_script": {
     "file": "plate_check.py",
     "destination": "plate_check.py",
-    "sha256": "86e7bdd14f1e659ac219f745e8478953e237f33345a0988546fe650ce50245af"
+    "sha256": "be934c8bc276c66ddeadb5a42ae6a15ce2dbf01093f2e93ff2c62853d22eb6c4"
   },
   "commands": [
     {

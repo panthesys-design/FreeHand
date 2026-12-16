@@ -41,22 +41,28 @@ def read_png(path):
     size = path.stat().st_size
     if size > MAX_FILE_BYTES:
         raise PlateFail('FILE_TOO_LARGE', '%s is %d bytes, limit %d' % (path.name, size, MAX_FILE_BYTES))
-    data = path.read_bytes()
+    return read_png_bytes(path.read_bytes(), path.name)
+
+
+def read_png_bytes(data, name):
+    """Parse PNG bytes that were already read, so the checked hash and the parsed pixels are the same bytes."""
+    if len(data) > MAX_FILE_BYTES:
+        raise PlateFail('FILE_TOO_LARGE', '%s is %d bytes, limit %d' % (name, len(data), MAX_FILE_BYTES))
     if data[:8] != b'\x89PNG\r\n\x1a\n':
-        raise PlateFail('NOT_PNG', '%s has no PNG signature' % path.name)
+        raise PlateFail('NOT_PNG', '%s has no PNG signature' % name)
     pos, ihdr, idat, seen_iend = 8, None, [], False
     while pos < len(data) and not seen_iend:
         if pos + 8 > len(data):
-            raise PlateFail('PNG_CORRUPT', '%s has a truncated chunk header' % path.name)
+            raise PlateFail('PNG_CORRUPT', '%s has a truncated chunk header' % name)
         n = struct.unpack('>I', data[pos:pos + 4])[0]
         kind = data[pos + 4:pos + 8]
         body_end = pos + 8 + n
         if body_end + 4 > len(data):
-            raise PlateFail('PNG_CORRUPT', '%s has a truncated %r chunk' % (path.name, kind))
+            raise PlateFail('PNG_CORRUPT', '%s has a truncated %r chunk' % (name, kind))
         body = data[pos + 8:body_end]
         crc = struct.unpack('>I', data[body_end:body_end + 4])[0]
         if zlib.crc32(kind + body) & 0xffffffff != crc:
-            raise PlateFail('PNG_CORRUPT', '%s has a bad CRC in %r chunk' % (path.name, kind))
+            raise PlateFail('PNG_CORRUPT', '%s has a bad CRC in %r chunk' % (name, kind))
         pos = body_end + 4
         if kind == b'IHDR':
             ihdr = body
@@ -65,13 +71,13 @@ def read_png(path):
         elif kind == b'IEND':
             seen_iend = True
     if ihdr is None or len(ihdr) != 13 or not seen_iend or not idat:
-        raise PlateFail('PNG_CORRUPT', '%s is missing IHDR, IDAT or IEND' % path.name)
+        raise PlateFail('PNG_CORRUPT', '%s is missing IHDR, IDAT or IEND' % name)
     width, height = struct.unpack('>II', ihdr[:8])
     depth, ctype, comp, flt, inter = ihdr[8], ihdr[9], ihdr[10], ihdr[11], ihdr[12]
     if (depth != 8 or ctype not in (2, 6) or comp != 0 or flt != 0 or inter != 0
             or not (1 <= width <= MAX_DIM and 1 <= height <= MAX_DIM)):
         raise PlateFail('UNSUPPORTED_PNG', '%s: need 8-bit RGB or RGBA, no interlace, 1..%d px; got depth %d, '
-                        'colour type %d, interlace %d, %dx%d' % (path.name, MAX_DIM, depth, ctype, inter, width, height))
+                        'colour type %d, interlace %d, %dx%d' % (name, MAX_DIM, depth, ctype, inter, width, height))
     bpp = 4 if ctype == 6 else 3
     stride = width * bpp
     expected = height * (1 + stride)
@@ -79,11 +85,11 @@ def read_png(path):
     try:
         raw = d.decompress(b''.join(idat), expected + 1)
     except zlib.error as exc:
-        raise PlateFail('PNG_CORRUPT', '%s has a bad zlib stream: %s' % (path.name, exc))
+        raise PlateFail('PNG_CORRUPT', '%s has a bad zlib stream: %s' % (name, exc))
     if d.unconsumed_tail or len(raw) > expected:
-        raise PlateFail('PNG_TOO_LARGE', '%s has more pixel data than its header allows' % path.name)
+        raise PlateFail('PNG_TOO_LARGE', '%s has more pixel data than its header allows' % name)
     if len(raw) < expected:
-        raise PlateFail('PNG_CORRUPT', '%s has less pixel data than its header allows' % path.name)
+        raise PlateFail('PNG_CORRUPT', '%s has less pixel data than its header allows' % name)
     out = bytearray(height * stride)
     prev = bytearray(stride)
     for y in range(height):
@@ -113,7 +119,7 @@ def read_png(path):
                 pred = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
                 cur[i] = (line[i] + pred) & 255
         else:
-            raise PlateFail('PNG_CORRUPT', '%s has unknown filter type %d' % (path.name, ft))
+            raise PlateFail('PNG_CORRUPT', '%s has unknown filter type %d' % (name, ft))
         out[y * stride:(y + 1) * stride] = cur
         prev = cur
     if bpp == 4:
@@ -189,13 +195,32 @@ def check_files(c):
         raise PlateFail('FILES_MISMATCH', 'missing %s extra %s' % (missing, extra))
 
 
-def load_plates(c):
+def read_plates(c):
+    """Read each plate file once. Prints CHECKED <name> <sha256> for the exact bytes returned; every
+    plate-reading check prints these lines and the worker requires them to agree before promotion."""
     check_files(c)
-    loaded = []
+    out = []
     for p in c['plates']:
-        w_, h_, rgba = read_png(WORK / 'candidate' / p['file'])
+        path = WORK / 'candidate' / p['file']
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise PlateFail('FILE_TOO_LARGE', '%s is larger than 20 MB' % p['file'])
+        data = path.read_bytes()
+        print('CHECKED %s %s' % (p['file'], hashlib.sha256(data).hexdigest()))
+        out.append((p, data))
+    return out
+
+
+def load_plates(c):
+    loaded = []
+    for p, data in read_plates(c):
+        w_, h_, rgba = read_png_bytes(data, p['file'])
         loaded.append((p, w_, h_, rgba))
     return loaded
+
+
+def check_files_cmd(c):
+    read_plates(c)
+    return 'PASS files: candidate holds exactly the contract plate files'
 
 
 def bg_flags(rule, rgba, w_, h_):
@@ -361,7 +386,7 @@ def list_candidate():
     return 0
 
 
-CHECKS = {'files': check_files, 'canvas': check_canvas, 'background': check_background,
+CHECKS = {'files': check_files_cmd, 'canvas': check_canvas, 'background': check_background,
           'pose_count': check_pose_count, 'skill_usage': check_skill_usage}
 
 

@@ -113,17 +113,42 @@ def record_attempts(recipe,base=BASE):
 def receipt_status(recipe,verified):
  if not verified:return 'INCOMPLETE'
  return 'ACCEPTED_PENDING_OWNER_REVIEW' if recipe.get('owner_review') else 'VERIFIED'
+PLATE_READERS=('files','canvas','background','pose_count')
+class PlateChanged(Exception):
+ def __init__(self,name):super().__init__(name);self.name=name
+def checked_hashes(root,c):
+ """sha256 per contract plate, from the CHECKED lines in each plate-reading check's full output file.
+ Every reader must report exactly one line per plate, and all readers must agree; otherwise PlateChanged."""
+ seen={}
+ for cid in PLATE_READERS:
+  f=root/('check-'+cid+'.out')
+  if not f.is_file():continue
+  for ln in f.read_text(encoding='utf-8',errors='replace').splitlines():
+   p=ln.split(' ')
+   if len(p)==3 and p[0]=='CHECKED' and re.fullmatch(r'[0-9a-f]{64}',p[2]):seen.setdefault(p[1],{}).setdefault(cid,[]).append(p[2])
+ out={}
+ for pl in c['plates']:
+  per=seen.get(pl['file'],{})
+  vals={x for v in per.values() for x in v}
+  if sorted(per)!=sorted(PLATE_READERS) or any(len(v)!=1 for v in per.values()) or len(vals)!=1:raise PlateChanged(pl['file'])
+  out[pl['file']]=vals.pop()
+ return out
 def promote_plates(recipe,root,work,res):
- """Copy only the contract's plate files from work/candidate to review-pending. Never writes approved/."""
+ """Copy only the contract's plate files from work/candidate to review-pending, after binding them to the checked bytes.
+ Never writes approved/. Any failure after the folder is created removes that folder."""
  c=read(work/'contract.json');s=plate_pin(recipe,BASE)
+ want=checked_hashes(root,c)
  dst=plate_root()/'review-pending'/c['job_id']/root.name
  dst.mkdir(parents=True)
- files={}
- for pl in c['plates']:
-  src=work/'candidate'/pl['file'];want=sha(src);shutil.copy2(src,dst/pl['file'])
-  if sha(dst/pl['file'])!=want:raise ValueError('promoted copy hash mismatch')
-  files[pl['file']]=want
- write(dst/'plate-receipt.json',{'job_id':c['job_id'],'run_folder':root.name,'files':files,'contract_sha256':s['sha256'].lower(),'skill':{'file':recipe['skill']['file'],'sha256':recipe['skill']['sha256'].lower()},'reference_sha256':c['reference_sha256'],'needs_owner_review':recipe.get('owner_review',[]),'status':'ACCEPTED_PENDING_OWNER_REVIEW'})
+ try:
+  files={}
+  for pl in c['plates']:
+   name=pl['file'];shutil.copy2(work/'candidate'/name,dst/name)
+   if sha(dst/name)!=want[name]:raise PlateChanged(name)
+   files[name]=want[name]
+  write(dst/'plate-receipt.json',{'job_id':c['job_id'],'run_folder':root.name,'files':files,'contract_sha256':s['sha256'].lower(),'skill':{'file':recipe['skill']['file'],'sha256':recipe['skill']['sha256'].lower()},'reference_sha256':c['reference_sha256'],'needs_owner_review':recipe.get('owner_review',[]),'status':'ACCEPTED_PENDING_OWNER_REVIEW'})
+ except BaseException:
+  shutil.rmtree(dst,ignore_errors=True);raise
  res['promoted_path']=str(dst)
 def do_write(work,recipe,decision):
  """Write the chat's text into an editable file under work/ only; returns the one-off command that shows the real effect."""
@@ -190,6 +215,7 @@ def finish_work(recipe,root,work,L,run=True):
  res['verified']=bool(run and not res['ignored_chat_verification'] and checks_ok and not changed)
  if res['verified'] and recipe.get('promote'):
   try:promote_plates(recipe,root,work,res)
+  except PlateChanged as e:res['verified']=False;res['promote_error']='PLATE_CHANGED_AFTER_CHECKS: '+e.name
   except (OSError,ValueError) as e:res['verified']=False;res['promote_error']=type(e).__name__+': '+str(e)[:300]
  write(art,res);return res
 def worker(root):
