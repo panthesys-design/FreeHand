@@ -1,0 +1,21 @@
+{
+  "_comment": "Example: read-only tools only. Copy to allowlist.json and set FRONT_DOOR_ALLOWLIST to it. Only '*' is a wildcard; '*__name' matches '<machine>__name'.",
+  "allowTools": [
+    "read_file",
+    "read_multiple_files",
+    "list_directory",
+    "get_file_info",
+    "start_search",
+    "get_more_search_results",
+    "stop_search",
+    "list_searches",
+    "*__read_file",
+    "*__read_multiple_files",
+    "*__list_directory",
+    "*__get_file_info",
+    "*__start_search",
+    "*__get_more_search_results",
+    "*__stop_search",
+    "*__list_searches"
+  ]
+}

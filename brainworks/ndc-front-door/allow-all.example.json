@@ -1,0 +1,4 @@
+{
+  "_comment": "Example: every tool the upstream exposes is allowed, including write and execute tools. Only use after reading the upstream tool list.",
+  "allowTools": ["*"]
+}
