@@ -100,6 +100,47 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "GW_CHECK_REFUSED"):
             rw.normalize_checks([{"type": "file_contains", "path": "a", "text": "x" * 3000}], has_source=True)
 
+    def test_python_tests_with_path_names_dir_and_example(self):
+        with self.assertRaises(ValueError) as cm:
+            rw.normalize_checks([{"type": "python_tests", "path": "tests"}], has_source=True)
+        msg = str(cm.exception)
+        self.assertTrue(msg.startswith("GW_CHECK_REFUSED"), msg)
+        self.assertIn("dir", msg)
+        self.assertIn('{"type":"python_tests","dir":"tests"}', msg)
+
+    def test_python_tests_without_dir_is_check_refused_not_path_refused(self):
+        with self.assertRaises(ValueError) as cm:
+            rw.normalize_checks([{"type": "python_tests"}], has_source=True)
+        msg = str(cm.exception)
+        self.assertTrue(msg.startswith("GW_CHECK_REFUSED"), msg)
+        self.assertNotIn("GW_PATH_REFUSED", msg)
+        self.assertIn("'dir'", msg)
+        self.assertIn('{"type":"python_tests","dir":"tests"}', msg)
+
+    def test_missing_path_or_text_is_check_refused(self):
+        for c, key in [({"type": "file_exists"}, "path"), ({"type": "unchanged"}, "path"),
+                       ({"type": "file_contains", "path": "a"}, "text")]:
+            with self.subTest(c=c), self.assertRaises(ValueError) as cm:
+                rw.normalize_checks([c], has_source=True)
+            msg = str(cm.exception)
+            self.assertTrue(msg.startswith("GW_CHECK_REFUSED"), msg)
+            self.assertNotIn("GW_PATH_REFUSED", msg)
+            self.assertIn("'%s'" % key, msg)
+
+    def test_unknown_type_lists_allowed_types(self):
+        with self.assertRaises(ValueError) as cm:
+            rw.normalize_checks([{"type": "command", "command": "x"}], has_source=True)
+        msg = str(cm.exception)
+        self.assertTrue(msg.startswith("GW_CHECK_REFUSED"), msg)
+        for t in ["python_tests", "file_exists", "file_contains", "unchanged"]:
+            self.assertIn(t, msg)
+
+    def test_check_errors_name_the_failing_check_number(self):
+        checks = [{"type": "file_exists", "path": "a"}, {"type": "python_tests", "path": "tests"}]
+        with self.assertRaises(ValueError) as cm:
+            rw.normalize_checks(checks, has_source=True)
+        self.assertIn("check 2", str(cm.exception))
+
 
 class Receipt(unittest.TestCase):
     def test_every_combination(self):
@@ -219,6 +260,11 @@ class StartWork(unittest.TestCase):
             server.start_work(pe_ack="a" * 64, task="t", checks=[{"type": "command", "command": "x"}], source=str(self.src))
         with self.assertRaisesRegex(ValueError, "GW_PATH_REFUSED"):
             server.start_work(pe_ack="a" * 64, task="t", checks=[{"type": "file_exists", "path": "../x"}], source=str(self.src))
+
+    def test_start_work_doc_shows_check_shapes(self):
+        doc = server.start_work.__doc__
+        self.assertIn('"dir"', doc)
+        self.assertIn('{"type":"python_tests","dir":"tests"}', doc)
 
     def test_refused_source_leaves_no_run_folder(self):
         outside = Path(tempfile.mkdtemp())

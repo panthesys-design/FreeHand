@@ -330,6 +330,12 @@ SOURCE_MAX_BYTES=200*1024*1024
 SOURCE_MAX_FILES=5000
 SKIP_DIRS={'.git','node_modules','.venv','__pycache__'}
 CHECK_KEYS={'file_exists':{'path'},'file_contains':{'path','text'},'python_tests':{'dir'},'unchanged':{'path'}}
+CHECK_EXAMPLES={'file_exists':{'type':'file_exists','path':'out/result.txt'},
+ 'file_contains':{'type':'file_contains','path':'README.md','text':'done'},
+ 'python_tests':{'type':'python_tests','dir':'tests'},
+ 'unchanged':{'type':'unchanged','path':'tests/test_x.py'}}
+def check_example(t):
+ return json.dumps(CHECK_EXAMPLES[t],separators=(',',':'))
 CLAUDE_TOOLS_WORK=['Read','Edit','Write','Glob','Grep']
 CLAUDE_TOOLS_REVIEW=['Read','Glob','Grep']
 def pe_canonical_path():
@@ -383,17 +389,24 @@ def normalize_checks(checks,has_source):
  if not isinstance(checks,list) or not 1<=len(checks)<=20:raise ValueError('GW_CHECK_REFUSED: give 1 to 20 checks')
  out=[]
  for i,c in enumerate(checks):
-  if not isinstance(c,dict) or c.get('type') not in CHECK_KEYS:raise ValueError('GW_CHECK_REFUSED: unknown or free-form check')
+  k='check %d: '%(i+1)
+  if not isinstance(c,dict) or c.get('type') not in CHECK_KEYS:
+   raise ValueError('GW_CHECK_REFUSED: %sunknown or free-form check. Allowed types: %s. Examples: %s'%(k,', '.join(sorted(CHECK_KEYS)),' '.join(check_example(x) for x in sorted(CHECK_KEYS))))
   t=c['type']
-  if set(c)-CHECK_KEYS[t]-{'type'}:raise ValueError('GW_CHECK_REFUSED: %s takes only %s'%(t,sorted(CHECK_KEYS[t])))
+  extra=set(c)-CHECK_KEYS[t]-{'type'}
+  if extra:raise ValueError('GW_CHECK_REFUSED: %s%s takes only %s, not %s. example: %s'%(k,t,sorted(CHECK_KEYS[t]),sorted(extra),check_example(t)))
+  missing=sorted(CHECK_KEYS[t]-set(c))
+  if missing:raise ValueError('GW_CHECK_REFUSED: %s%s needs %s. example: %s'%(k,t,', '.join("'%s'"%x for x in missing),check_example(t)))
   n={'id':'c%d'%(i+1),'type':t}
-  if t=='unchanged' and not has_source:raise ValueError('GW_CHECK_REFUSED: unchanged needs a source')
+  if t=='unchanged' and not has_source:raise ValueError('GW_CHECK_REFUSED: %sunchanged needs a source'%k)
   if t=='file_contains':
    txt=c.get('text')
-   if not isinstance(txt,str) or not 1<=len(txt)<=2000:raise ValueError('GW_CHECK_REFUSED: file_contains text must be 1..2000 characters')
+   if not isinstance(txt,str) or not 1<=len(txt)<=2000:raise ValueError('GW_CHECK_REFUSED: %sfile_contains text must be 1..2000 characters'%k)
    n['text']=txt
-  if t=='python_tests':n['dir']=safe_rel(c.get('dir'))
-  if t in ('file_exists','file_contains','unchanged'):n['path']=safe_rel(c.get('path'))
+  try:
+   if t=='python_tests':n['dir']=safe_rel(c.get('dir'))
+   if t in ('file_exists','file_contains','unchanged'):n['path']=safe_rel(c.get('path'))
+  except ValueError as e:raise ValueError('%s (check %d)'%(e,i+1))
   out.append(n)
  return out
 def copy_source(src,dst,roots,max_bytes=None,max_files=None):

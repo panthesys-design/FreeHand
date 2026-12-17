@@ -182,7 +182,11 @@ def start_session(recipe_id:str,pe_ack:str='',request_id:str='')->dict:
 def start_work(pe_ack:str,task:str,checks:list,source:str='',request_id:str='')->dict:
  """Start one general-work session: Claude Haiku does an ordinary task in the run folder's work/ (copy of source, if given),
  then the relay runs the declared typed checks itself and a second Haiku call reviews the diff. Requires pe_ack from pe_rules.
- checks: 1-20 typed checks fixed at start: file_exists, file_contains, python_tests, unchanged (no free commands).
+ checks: 1-20 typed checks fixed at start (no free commands, no other keys). Each is one of these shapes; paths are relative to the work folder, forward slashes (e.g. "tests", never absolute):
+   {"type":"file_exists","path":"out/result.txt"}
+   {"type":"file_contains","path":"README.md","text":"done"}
+   {"type":"python_tests","dir":"tests"}
+   {"type":"unchanged","path":"tests/test_x.py"}  (needs source)
  source (optional): a folder under the owner's work_sources, copied into work/ (no links, size and file caps).
  Results stay in the run's work/ folder. Nothing is copied back to the source or anywhere else; the chat or the owner copies results out.
  Poll with session_status / get_receipt. read_pending_request and submit_decision are not used for general-work sessions."""
