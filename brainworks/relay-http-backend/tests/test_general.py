@@ -413,3 +413,33 @@ class RelayChatWait(unittest.TestCase):
                 code = relay_chat.wait_for("a" * 32, 60)
         self.assertEqual(code, 0)
         self.assertIn("VERIFIED", buf.getvalue())
+
+
+class HaikuCommandLine(unittest.TestCase):
+    """The argv the relay builds for each Haiku call. No bare (unscoped) Read, Glob or Grep may be allowed."""
+
+    def test_work_and_review_allow_lists_are_scoped(self):
+        for label, args in (("work", rw.haiku_args(rw.CLAUDE_TOOLS_WORK, rw.gw_allow_work())),
+                            ("review", rw.haiku_args(rw.CLAUDE_TOOLS_REVIEW, rw.gw_allow_review()))):
+            with self.subTest(call=label):
+                i = args.index("--allowedTools") + 1
+                allow = []
+                while i < len(args) and not args[i].startswith("--"):
+                    allow.append(args[i]); i += 1
+                self.assertNotIn("Read", allow)
+                self.assertNotIn("Glob", allow)
+                self.assertNotIn("Grep", allow)
+                self.assertTrue(all("(" in a for a in allow), allow)
+                self.assertIn("dontAsk", args)
+                self.assertIn("Bash", args[args.index("--disallowedTools") + 1:])
+
+    def test_work_call_reads_only_run_folder_and_the_two_canonicals(self):
+        allow = rw.gw_allow_work()
+        self.assertIn("Read(./**)", allow)
+        reads = [a for a in allow if a.startswith("Read(")]
+        self.assertEqual(sorted(reads), sorted(["Read(./**)", "Read(//" + rw.pe_canonical_path().replace("\\", "/") + ")",
+                                                "Read(//" + rw.code_aid_canonical_path().replace("\\", "/") + ")"]))
+
+    def test_review_call_reads_only_work_and_pristine(self):
+        allow = rw.gw_allow_review()
+        self.assertTrue(all(a.endswith(("(./work/**)", "(./pristine/**)")) for a in allow if a.startswith(("Read(", "Glob(", "Grep("))), allow)

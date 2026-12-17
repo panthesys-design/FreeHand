@@ -331,10 +331,23 @@ SOURCE_MAX_FILES=5000
 SKIP_DIRS={'.git','node_modules','.venv','__pycache__'}
 CHECK_KEYS={'file_exists':{'path'},'file_contains':{'path','text'},'python_tests':{'dir'},'unchanged':{'path'}}
 CLAUDE_TOOLS_WORK=['Read','Edit','Write','Glob','Grep']
-# Writes are allowed only inside the cwd (work/). acceptEdits + an unscoped Write let a call write outside it (found on candidate T3).
-CLAUDE_ALLOW_WORK=['Read','Glob','Grep','Edit(./**)','Write(./**)']
 CLAUDE_TOOLS_REVIEW=['Read','Glob','Grep']
-CLAUDE_ALLOW_REVIEW=['Read','Glob','Grep']
+def pe_canonical_path():
+ return CFG.get('pe_canonical_path','C:/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/PE_DRIVE_V0_2_16_CANONICAL.md')
+def code_aid_canonical_path():
+ return CFG.get('code_aid_canonical_path','C:/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/CODE_AID_CANONICAL_CURRENT.md')
+def gw_allow_work():
+ """Work call (cwd = work/): read, edit and write only inside the cwd, plus read of exactly the two canonical files the
+ pe-gate hook needs (absolute permission rules: // prefix). No bare Read, Glob or Grep: those would reach any file on the PC."""
+ return ['Read(./**)','Glob(./**)','Grep(./**)','Edit(./**)','Write(./**)',
+  'Read(//'+pe_canonical_path().replace('\\','/').lstrip('/')+')','Read(//'+code_aid_canonical_path().replace('\\','/').lstrip('/')+')']
+def gw_allow_review():
+ """Review call (cwd = run folder): read-only, only work/ and pristine/."""
+ return ['Read(./work/**)','Glob(./work/**)','Grep(./work/**)','Read(./pristine/**)','Glob(./pristine/**)','Grep(./pristine/**)']
+def haiku_args(tools,allow,mode='dontAsk'):
+ """argv for one non-interactive Haiku call (the prompt goes on stdin)."""
+ return [claude_exe(),'-p','--model','haiku','--output-format','json','--no-session-persistence','--strict-mcp-config',
+  '--permission-mode',mode,'--tools',*tools,'--allowedTools',*allow,'--disallowedTools',*GW_DISALLOWED]
 GW_DISALLOWED=['Bash','WebFetch','WebSearch','Agent']
 def claude_exe():
  return CFG.get('claude_exe') or 'C:/Users/Sophia/.local/bin/claude.exe'
@@ -459,8 +472,7 @@ def redact(o):
  return o
 def haiku_call(prompt,cwd,tools,allow,cap_s,root,cancel,name):
  """One non-interactive Claude Haiku call through the Claude Code CLI. Saves the redacted JSON result to root/name."""
- args=[claude_exe(),'-p','--model','haiku','--output-format','json','--no-session-persistence','--strict-mcp-config',
-       '--permission-mode','dontAsk','--tools',*tools,'--allowedTools',*allow,'--disallowedTools',*GW_DISALLOWED]
+ args=haiku_args(tools,allow)
  r=run_tree(args,cwd,cap_s,prompt,cancel)
  try:env=redact(json.loads(r['out']))
  except ValueError:env={'unparsed_output_tail':_SECRET.sub('[redacted]',r['out'][-4000:])}
@@ -531,12 +543,12 @@ def general_run(root):
   write(root/'receipt.json',dict(rec,status=status,**extra))
  try:
   if cancel.exists():return finish('CANCELLED',error='cancelled before start')
-  PEP=CFG.get('pe_canonical_path','C:/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/PE_DRIVE_V0_2_16_CANONICAL.md');CAP=CFG.get('code_aid_canonical_path','C:/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/CODE_AID_CANONICAL_CURRENT.md')
+  PEP=pe_canonical_path();CAP=code_aid_canonical_path()
   prompt=('TASK (from the owner through the relay):\n'+recipe['task']+'\n\n'
    'DECLARED CHECKS (fixed; the relay runs these after you finish):\n'+json.dumps([{k:v for k,v in c.items() if k!='id'} for c in recipe['checks']],indent=1)+'\n\n'
    'Work only inside this folder. Do not touch anything outside it. Do not change the tests unless the task says so.\n'
    'FOLLOW PE and Code Aid: before editing, read the PE canonical '+PEP+' and the Code Aid canonical '+CAP+' in full, then follow them.\n')
-  w=haiku_call(prompt,work,CLAUDE_TOOLS_WORK,CLAUDE_ALLOW_WORK,WORK_CAP_S,root,cancel,'haiku_work.json')
+  w=haiku_call(prompt,work,CLAUDE_TOOLS_WORK,gw_allow_work(),WORK_CAP_S,root,cancel,'haiku_work.json')
   if w['status']=='cancelled':return finish('CANCELLED',error='cancelled while the work call ran')
   if w['status']=='timeout':
    added,changed,removed=change_list(work,man)
@@ -547,7 +559,7 @@ def general_run(root):
   added,changed,removed=change_list(work,man)
   diff=unified_diff(pristine,work,added,changed,removed)
   rprompt=review_prompt(recipe['task'],recipe['checks'],results,diff)
-  rv=haiku_call(rprompt,work,CLAUDE_TOOLS_REVIEW,CLAUDE_ALLOW_REVIEW,REVIEW_CAP_S,root,cancel,'haiku_review.json')
+  rv=haiku_call(rprompt,root,CLAUDE_TOOLS_REVIEW,gw_allow_review(),REVIEW_CAP_S,root,cancel,'haiku_review.json')
   if rv['status']=='cancelled':return finish('CANCELLED',error='cancelled while the review call ran')
   verdict_obj=parse_review(rv['text']) if rv['status']=='done' else {'verdict':None,'reasons':['review call ended with status %s'%rv['status']]}
   status=general_status(checks_pass,verdict_obj['verdict'])
