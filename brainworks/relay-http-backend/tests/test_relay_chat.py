@@ -1,3 +1,4 @@
+import hashlib
 import contextlib
 import io
 import json
@@ -367,6 +368,16 @@ class WaitAndReasons(Base):
 class Selfcheck(Base):
     ACK = "a" * 64
 
+    def setUp(self):
+        super().setUp()
+        self.skills = self.tmp / "skills"
+        write_file = self.skills / "x"
+        write_file.mkdir(parents=True)
+        (write_file / "SKILL.md").write_text("tdd skill", encoding="utf-8")
+        p = mock.patch.object(relay_chat, "probe_skill", lambda: ("tdd", "x/SKILL.md", self.skills))
+        p.start()
+        self.addCleanup(p.stop)
+
     def tools(self, gate_open=False):
         calls = []
 
@@ -376,6 +387,10 @@ class Selfcheck(Base):
                 return {"version": "V1", "pe_ack": self.ACK, "canonical": "x", "canonical_sha256": "0" * 64, "code_aid": {"version": "0.2.1", "release_id": "CA-0.2.1-r0002", "canonical_sha256": "4b650e5c4785025dee7bd65e3c5c527356717d7a1c0bfef5b4ada8ca1e9cbe17", "canonical": "CA"}}
             if tool == "list_recipes":
                 return {"recipes": [{"id": "r1", "task": "t", "commands": []}]}
+            if tool == "search_skills":
+                return {"results": [{"skill_id": "x/SKILL.md", "name": "tdd"}]}
+            if tool == "read_skill":
+                return {"sha256": hashlib.sha256((self.skills / "x" / "SKILL.md").read_bytes()).hexdigest()}
             if tool == "start_session":
                 if gate_open:
                     return {"session_id": "leak", "status": "RUNNING"}
@@ -390,7 +405,7 @@ class Selfcheck(Base):
         calls = self.tools()
         code, out = self.go("selfcheck")
         self.assertEqual(code, 0)
-        self.assertEqual(out.count("PASS ("), 4)  # a, a2 (Code Aid), b, c
+        self.assertEqual(out.count("PASS ("), 6)  # a, a2 (Code Aid), b, c, d, e (skills)
         self.assertIn("PASS (a2: pe_rules carries Code Aid", out)
         self.assertIn("SELFCHECK: PASS", out)
         self.assertEqual(calls[2], ("start_session", {"recipe_id": "r1", "pe_ack": "0" * 64}))

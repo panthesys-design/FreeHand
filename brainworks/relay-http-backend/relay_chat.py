@@ -1,4 +1,5 @@
 """Plain-word front end for the local relay MCP backend (no JSON typed by the caller)."""
+import hashlib
 import json
 import os
 import re
@@ -260,6 +261,16 @@ def selfcheck():
             report(False, "c: start with a bad pe_ack was NOT refused (session %s)" % sid)
         except RelayError as exc:
             report("PE rules not loaded" in str(exc), "c: bad pe_ack refused: %s" % exc)
+    try:
+        word, sk_path, root = probe_skill()
+        found = call_tool("search_skills", {"query": word})["results"]
+        report(len(found) >= 1, "d: search_skills finds %r from INDEX.md (%d result(s))" % (word, len(found)))
+        sid = found[0]["skill_id"]
+        got = call_tool("read_skill", {"skill_id": sid})
+        local = hashlib.sha256((root / sid).read_bytes()).hexdigest()
+        report(got["sha256"] == local, "e: read_skill returns %s with matching sha256" % sid)
+    except (RelayError, OSError, ValueError, KeyError, IndexError) as exc:
+        report(False, "d/e: skills check failed: %s" % exc)
     emit("SELFCHECK: " + ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
@@ -285,8 +296,77 @@ def stop_server():
     pid_path.unlink()
 
 
+USAGE = """USAGE (skills are read-only; follow PE and Code Aid from pe_rules):
+  skills <words...>                 search the skill library; prints skill_id, name, tags, description
+  skill <skill_id>                  read the skill's SKILL.md (tags, sha256, text)
+  skill <skill_id> <file>           read a text file in that skill's folder
+  skill <skill_id> --files          list the files in that skill's folder"""
+
+
+def skills_table(rows):
+    """Compact table lines: header, then one line per skill (skill_id, name, tags, one-line description)."""
+    lines = ["%-60s %-30s %-28s %s" % ("SKILL_ID", "NAME", "TAGS", "DESCRIPTION")]
+    for r in rows:
+        desc = " ".join(str(r.get("description", "")).split())[:110]
+        tags = ", ".join(r.get("tags") or []) or "-"
+        mark = "  (MISSING)" if r.get("missing") else ""
+        lines.append("%-60s %-30s %-28s %s%s" % (r["skill_id"], str(r.get("name", ""))[:30], tags[:28], desc, mark))
+    return lines
+
+
+def skills_root_for_check():
+    cfg = BASE / "machine.json"
+    try:
+        v = json.loads(cfg.read_text(encoding="utf-8-sig")).get("skills_root")
+    except (OSError, ValueError):
+        v = None
+    return Path(v) if v else Path("C:/Brainworks/Skills")
+
+
+def probe_skill():
+    """A word and a skill_id taken from the real INDEX.md at run time (first line that is not DUPLICATE)."""
+    root = skills_root_for_check()
+    for line in (root / "INDEX.md").read_text(encoding="utf-8", errors="replace").splitlines():
+        if " | " not in line or "[DUPLICATE]" in line.split(" | ", 1)[0]:
+            continue
+        name = line.split(" [", 1)[0].split(" | ", 1)[0].strip()
+        words = re.findall(r"[A-Za-z0-9]{3,}", name)
+        path = line.rsplit(" | ", 1)[-1].strip()
+        if words and path.endswith("SKILL.md"):
+            return words[0], path, root
+    raise RelayError("no usable line in %s" % (root / "INDEX.md"))
+
+
 def run(argv):
     cmd, rest = (argv[0], argv[1:]) if argv else ("help", [])
+    if cmd == "skills":
+        if not rest:
+            raise RelayError("usage error: `skills` needs at least one word; run `help`")
+        r = call_tool("search_skills", {"query": " ".join(rest)})
+        for line in skills_table(r["results"]):
+            emit(line)
+        emit("COUNT: %d (showing %d)" % (r["count"], len(r["results"])))
+        emit("NOTE: " + r["note"])
+        emit("REMINDER: " + r["reminder"])
+        return 0
+    if cmd == "skill":
+        if not rest:
+            raise RelayError("usage error: `skill` needs a skill_id; run `help`")
+        if len(rest) > 1 and rest[1] == "--files":
+            r = call_tool("read_skill", {"skill_id": rest[0], "file": ""})
+            for f in r["files"]:
+                emit(f)
+            emit("REMINDER: " + r["reminder"])
+            return 0
+        args = {"skill_id": rest[0]} if len(rest) == 1 else {"skill_id": rest[0], "file": rest[1]}
+        r = call_tool("read_skill", args)
+        emit("SKILL_ID: %s" % r["skill_id"])
+        emit("FILE: %s" % r["file"])
+        emit("TAGS: %s" % (", ".join(r["tags"]) or "-"))
+        emit("SHA256: %s" % r["sha256"])
+        emit(r["text"], to_file=False)
+        emit("REMINDER: " + r["reminder"])
+        return 0
     need = {"start": 2, "pending": 1, "cmd": 3, "final": 3, "status": 1,
             "write": 5, "receipt": 1, "cancel": 1, "wait": 1}
     if cmd in need and len(rest) < need[cmd]:
@@ -364,6 +444,7 @@ def run(argv):
         stop_server()
     elif cmd == "help":
         emit(HOWTO)
+        emit(USAGE)
     else:
         raise RelayError("unknown command %r; run `help`" % cmd)
     return 0
