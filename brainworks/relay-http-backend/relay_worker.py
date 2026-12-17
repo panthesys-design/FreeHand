@@ -346,9 +346,14 @@ def posix_abs(p):
  m=re.match(r'^([A-Za-z]):[/\\](.*)$',p.replace('\\','/'))
  if not m:raise ValueError('GW_RULE_REFUSED: canonical path must be an absolute drive path: %r'%p)
  return '//'+m.group(1).lower()+'/'+m.group(2)
-def gw_allow_review():
- """Review call (cwd = run folder): read-only, only work/ and pristine/."""
- return ['Read(./work/**)','Glob(./work/**)','Grep(./work/**)','Read(./pristine/**)','Glob(./pristine/**)','Grep(./pristine/**)']
+def gw_allow_review(run):
+ """Review call (cwd = run folder): read-only. Absolute rules (the form that matches on Windows) for the run's work/ and pristine/,
+ and the same two canonicals as the work call, so the reviewer can apply PE and Code Aid. Nothing else is readable."""
+ base=posix_abs(str(Path(run)))
+ out=[]
+ for d in ('work','pristine'):
+  out+=['Read(%s/%s/**)'%(base,d),'Glob(%s/%s/**)'%(base,d),'Grep(%s/%s/**)'%(base,d)]
+ return out+['Read('+posix_abs(pe_canonical_path())+')','Read('+posix_abs(code_aid_canonical_path())+')']
 def haiku_args(tools,allow,mode='dontAsk'):
  """argv for one non-interactive Haiku call (the prompt goes on stdin)."""
  return [claude_exe(),'-p','--model','haiku','--output-format','json','--no-session-persistence','--strict-mcp-config',
@@ -537,6 +542,7 @@ def review_prompt(task,checks,results,diff):
   'TASK:\n'+task+'\n\nDECLARED CHECKS (the relay ran them; results below):\n'+json.dumps(results,indent=1)+
   '\n\nUNIFIED DIFF of work/ against the pristine copy:\n'+diff+
   '\n\nAnswer with ONLY a JSON object, no prose: {"verdict": "PASS" or "FAIL", "reasons": ["..."]}. '
+  'Before judging, Read each changed file under work/ with the Read tool, and put in reasons one line quoted from each changed file. '
   'PASS only if the diff does what the task asks and nothing else changed.')
 def general_run(root):
  """Run one general-work session: Haiku works in work/, the relay runs the declared checks itself, a second Haiku call reviews,
@@ -564,7 +570,7 @@ def general_run(root):
   added,changed,removed=change_list(work,man)
   diff=unified_diff(pristine,work,added,changed,removed)
   rprompt=review_prompt(recipe['task'],recipe['checks'],results,diff)
-  rv=haiku_call(rprompt,root,CLAUDE_TOOLS_REVIEW,gw_allow_review(),REVIEW_CAP_S,root,cancel,'haiku_review.json')
+  rv=haiku_call(rprompt,root,CLAUDE_TOOLS_REVIEW,gw_allow_review(root),REVIEW_CAP_S,root,cancel,'haiku_review.json')
   if rv['status']=='cancelled':return finish('CANCELLED',error='cancelled while the review call ran')
   verdict_obj=parse_review(rv['text']) if rv['status']=='done' else {'verdict':None,'reasons':['review call ended with status %s'%rv['status']]}
   status=general_status(checks_pass,verdict_obj['verdict'])

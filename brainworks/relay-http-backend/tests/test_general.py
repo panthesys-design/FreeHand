@@ -419,8 +419,9 @@ class HaikuCommandLine(unittest.TestCase):
     """The argv the relay builds for each Haiku call. No bare (unscoped) Read, Glob or Grep may be allowed."""
 
     def test_work_and_review_allow_lists_are_scoped(self):
+        run = Path("C:/Brainworks/x/runs/abc")
         for label, args in (("work", rw.haiku_args(rw.CLAUDE_TOOLS_WORK, rw.gw_allow_work())),
-                            ("review", rw.haiku_args(rw.CLAUDE_TOOLS_REVIEW, rw.gw_allow_review()))):
+                            ("review", rw.haiku_args(rw.CLAUDE_TOOLS_REVIEW, rw.gw_allow_review(run)))):
             with self.subTest(call=label):
                 i = args.index("--allowedTools") + 1
                 allow = []
@@ -443,6 +444,13 @@ class HaikuCommandLine(unittest.TestCase):
             "Read(//c/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/CODE_AID_CANONICAL_CURRENT.md)"]))
         self.assertEqual(rw.posix_abs(rw.pe_canonical_path()), "//c/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/PE_DRIVE_V0_2_16_CANONICAL.md")
 
-    def test_review_call_reads_only_work_and_pristine(self):
-        allow = rw.gw_allow_review()
-        self.assertTrue(all(a.endswith(("(./work/**)", "(./pristine/**)")) for a in allow if a.startswith(("Read(", "Glob(", "Grep("))), allow)
+    def test_review_call_reads_only_work_and_pristine_by_absolute_rule(self):
+        run = Path("C:/Brainworks/x/runs/abc")
+        allow = rw.gw_allow_review(run)
+        base = "//c/Brainworks/x/runs/abc"
+        self.assertEqual(sorted(allow), sorted([
+            "Read(%s/work/**)" % base, "Glob(%s/work/**)" % base, "Grep(%s/work/**)" % base,
+            "Read(%s/pristine/**)" % base, "Glob(%s/pristine/**)" % base, "Grep(%s/pristine/**)" % base,
+            "Read(//c/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/PE_DRIVE_V0_2_16_CANONICAL.md)",
+            "Read(//c/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/CODE_AID_CANONICAL_CURRENT.md)"]))
+        self.assertFalse([a for a in allow if a.split("(")[0] in ("Read", "Glob", "Grep") and not a.split("(")[1].startswith("//")])
