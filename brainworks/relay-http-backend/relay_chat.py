@@ -212,7 +212,22 @@ def wait_for(sid, seconds):
     n = max(1, min(int(seconds), WAIT_CAP))
     deadline = time.monotonic() + n
     while True:
-        r = call_tool("read_pending_request", {"session_id": sid})
+        try:
+            r = call_tool("read_pending_request", {"session_id": sid})
+        except RelayError as exc:
+            if "not used for general-work" not in str(exc):
+                raise
+            # General-work run: no chat decisions; the outcome is its status until the receipt exists.
+            r = call_tool("session_status", {"session_id": sid})
+            if not (isinstance(r, dict) and r.get("status") in ("RUNNING", "STALLED")):
+                show_with_reason(r)
+                return 0
+            if time.monotonic() >= deadline:
+                show(r)
+                emit("STOP_REASON: STILL_EXECUTING_AFTER_%dS" % n)
+                return 1
+            time.sleep(1)
+            continue
         if not (isinstance(r, dict) and r.get("status") in ("STARTING", "EXECUTING")):
             show_with_reason(r)
             return 0
@@ -300,7 +315,10 @@ USAGE = """USAGE (skills are read-only; follow PE and Code Aid from pe_rules):
   skills <words...>                 search the skill library; prints skill_id, name, tags, description
   skill <skill_id>                  read the skill's SKILL.md (tags, sha256, text)
   skill <skill_id> <file>           read a text file in that skill's folder
-  skill <skill_id> --files          list the files in that skill's folder"""
+  skill <skill_id> --files          list the files in that skill's folder
+  work "<task>" <checks.json> [source|-] [request_id]
+                                    general work: Haiku does it in a run folder; the relay runs your checks
+                                    and a second Haiku review. Results stay in the run folder."""
 
 
 def skills_table(rows):
@@ -367,7 +385,7 @@ def run(argv):
         emit(r["text"], to_file=False)
         emit("REMINDER: " + r["reminder"])
         return 0
-    need = {"start": 2, "pending": 1, "cmd": 3, "final": 3, "status": 1,
+    need = {"work": 2, "start": 2, "pending": 1, "cmd": 3, "final": 3, "status": 1,
             "write": 5, "receipt": 1, "cancel": 1, "wait": 1}
     if cmd in need and len(rest) < need[cmd]:
         raise RelayError("usage error: `%s` needs %d argument(s); run `help`" % (cmd, need[cmd]))
@@ -394,6 +412,24 @@ def run(argv):
                 emit("  skill: %s (%s) sha256 %s" % (skill.get("name", ""), skill["file"], skill["sha256"]))
             if rec.get("done_when"):
                 emit("  done_when: " + rec["done_when"])
+    elif cmd == "work":
+        # work "<task>" <checks-json-file> [source|-] [request_id]: a general-work run (Haiku does it, the relay checks and reviews it).
+        task, checks_file = rest[0], rest[1]
+        source = rest[2] if len(rest) > 2 and rest[2] != "-" else ""
+        rid = rest[3] if len(rest) > 3 else secrets.token_hex(8)
+        try:
+            checks = json.loads(Path(checks_file).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            raise RelayError("checks file unreadable (%s): %s" % (checks_file, exc))
+        pe_ack = call_tool("pe_rules")["pe_ack"]
+        r = call_tool("start_work", {"pe_ack": pe_ack, "task": task, "checks": checks, "source": source, "request_id": rid})
+        (BASE / LAST_SESSION_FILE).write_text(r["session_id"], encoding="utf-8")
+        emit("SESSION: %s" % r["session_id"])
+        emit("REQUEST_ID: %s" % rid)
+        if r.get("duplicate"):
+            emit("DUPLICATE: yes (same request id; nothing new was started)")
+        emit("STATUS: %s" % r.get("status"))
+        emit("Results stay in the run folder (work/). Nothing is copied back to the source; copy results out yourself.")
     elif cmd == "start":
         rid = rest[2] if len(rest) > 2 else secrets.token_hex(8)
         r = call_tool("start_session", {"recipe_id": rest[0], "pe_ack": rest[1], "request_id": rid})

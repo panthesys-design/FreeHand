@@ -320,7 +320,246 @@ def finish_work(recipe,root,work,L,run=True):
   except PlateChanged as e:res['verified']=False;res['promote_error']='PLATE_CHANGED_AFTER_CHECKS: '+e.name
   except (OSError,ValueError) as e:res['verified']=False;res['promote_error']=type(e).__name__+': '+str(e)[:300]
  write(art,res);return res
+# --- general work (kind "general-work"): an ordinary assignment done by Claude Haiku in work/, then checked and reviewed.
+# Results stay in the run folder's work/. Nothing is copied back to the source or anywhere else.
+WORK_CAP_S=1200          # Haiku work call: kill the process tree at this age -> INCOMPLETE WORK_TIMEOUT
+REVIEW_CAP_S=600         # Haiku review call
+CHECK_CAP_S=600          # python_tests check
+REVIEW_DIFF_CAP=200*1024
+SOURCE_MAX_BYTES=200*1024*1024
+SOURCE_MAX_FILES=5000
+SKIP_DIRS={'.git','node_modules','.venv','__pycache__'}
+CHECK_KEYS={'file_exists':{'path'},'file_contains':{'path','text'},'python_tests':{'dir'},'unchanged':{'path'}}
+CLAUDE_TOOLS_WORK=['Read','Edit','Write','Glob','Grep']
+# Writes are allowed only inside the cwd (work/). acceptEdits + an unscoped Write let a call write outside it (found on candidate T3).
+CLAUDE_ALLOW_WORK=['Read','Glob','Grep','Edit(./**)','Write(./**)']
+CLAUDE_TOOLS_REVIEW=['Read','Glob','Grep']
+CLAUDE_ALLOW_REVIEW=['Read','Glob','Grep']
+GW_DISALLOWED=['Bash','WebFetch','WebSearch','Agent']
+def claude_exe():
+ return CFG.get('claude_exe') or 'C:/Users/Sophia/.local/bin/claude.exe'
+def work_sources():
+ return CFG.get('work_sources') or ['C:/Brainworks']
+def safe_rel(p):
+ """A relative path inside work/: no '..', no absolute or drive path, no backslash, no NUL, no empty part."""
+ if not isinstance(p,str) or not p or any(x in p for x in ('\x00','\\',':')) or p.startswith('/'):raise ValueError('GW_PATH_REFUSED: %r'%(p,))
+ parts=p.split('/')
+ if any(x in ('','.','..') for x in parts):raise ValueError('GW_PATH_REFUSED: %r'%(p,))
+ return '/'.join(parts)
+def is_link(p):
+ """True for a symlink or junction (any reparse point), or when the path cannot be read."""
+ try:st=os.lstat(p)
+ except OSError:return True
+ return os.path.islink(p) or bool(getattr(st,'st_file_attributes',0)&0x400)
+def within(child,parent):
+ c=os.path.normcase(os.path.realpath(child));r=os.path.normcase(os.path.realpath(parent))
+ try:return os.path.commonpath([c,r])==r
+ except ValueError:return False
+def normalize_checks(checks,has_source):
+ """Typed checks the chat declares at start. Anything else (a free command, an unknown type, extra keys) is refused."""
+ if not isinstance(checks,list) or not 1<=len(checks)<=20:raise ValueError('GW_CHECK_REFUSED: give 1 to 20 checks')
+ out=[]
+ for i,c in enumerate(checks):
+  if not isinstance(c,dict) or c.get('type') not in CHECK_KEYS:raise ValueError('GW_CHECK_REFUSED: unknown or free-form check')
+  t=c['type']
+  if set(c)-CHECK_KEYS[t]-{'type'}:raise ValueError('GW_CHECK_REFUSED: %s takes only %s'%(t,sorted(CHECK_KEYS[t])))
+  n={'id':'c%d'%(i+1),'type':t}
+  if t=='unchanged' and not has_source:raise ValueError('GW_CHECK_REFUSED: unchanged needs a source')
+  if t=='file_contains':
+   txt=c.get('text')
+   if not isinstance(txt,str) or not 1<=len(txt)<=2000:raise ValueError('GW_CHECK_REFUSED: file_contains text must be 1..2000 characters')
+   n['text']=txt
+  if t=='python_tests':n['dir']=safe_rel(c.get('dir'))
+  if t in ('file_exists','file_contains','unchanged'):n['path']=safe_rel(c.get('path'))
+  out.append(n)
+ return out
+def copy_source(src,dst,roots,max_bytes=None,max_files=None):
+ """Copy a source folder into dst. Refused: outside the allowed roots, any link or junction, over the size or file caps.
+ Skips .git, node_modules, .venv and __pycache__. Returns {relative path: sha256} for the copy."""
+ max_bytes=SOURCE_MAX_BYTES if max_bytes is None else max_bytes
+ max_files=SOURCE_MAX_FILES if max_files is None else max_files
+ src=Path(src)
+ if not any(within(src,r) for r in roots):raise ValueError('GW_SOURCE_REFUSED: source is not under an allowed work_sources root')
+ if not src.is_dir() or is_link(src):raise ValueError('GW_SOURCE_REFUSED: source must be a real folder, not a link')
+ files=[];total=0;man={}
+ Path(dst).mkdir(parents=True,exist_ok=True)
+ for dp,dns,fns in os.walk(src):
+  for d in list(dns):
+   if is_link(os.path.join(dp,d)):raise ValueError('GW_SOURCE_REFUSED: link or junction inside source: %s'%d)
+  dns[:]=[d for d in dns if d not in SKIP_DIRS]
+  for f in fns:
+   full=os.path.join(dp,f)
+   if is_link(full):raise ValueError('GW_SOURCE_REFUSED: link or junction inside source: %s'%f)
+   total+=os.path.getsize(full);files.append(full)
+   if len(files)>max_files:raise ValueError('GW_SOURCE_REFUSED: more than %d files'%max_files)
+   if total>max_bytes:raise ValueError('GW_SOURCE_REFUSED: more than %d bytes'%max_bytes)
+ import shutil
+ for full in sorted(files):
+  rel=os.path.relpath(full,src).replace('\\','/')
+  d=Path(dst)/rel;d.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(full,d)
+  man[rel]=sha(d)
+ return man
+def manifest_of(folder):
+ """{relative path: sha256} for every regular file under folder."""
+ out={};folder=Path(folder)
+ if not folder.is_dir():return out
+ for dp,_,fns in os.walk(folder):
+  for f in fns:
+   full=os.path.join(dp,f);out[os.path.relpath(full,folder).replace('\\','/')]=sha(Path(full))
+ return dict(sorted(out.items()))
+def general_status(checks_pass,verdict,error=None,cancelled=False):
+ """Receipt status: CANCELLED or FAILED first; VERIFIED only when every check passed AND the review said PASS."""
+ if cancelled:return 'CANCELLED'
+ if error:return 'FAILED'
+ return 'VERIFIED' if checks_pass and verdict=='PASS' else 'INCOMPLETE'
+def parse_review(text):
+ """The reviewer must answer JSON {"verdict": "PASS"|"FAIL", "reasons": [...]}. Anything else gives verdict None (counts as FAIL)."""
+ reasons=[]
+ obj=None
+ s=text.strip() if isinstance(text,str) else ''
+ try:obj=json.loads(s)
+ except ValueError:
+  m=re.search(r'\{.*\}',s,re.S)
+  if m:
+   try:obj=json.loads(m.group(0))
+   except ValueError:obj=None
+ if not isinstance(obj,dict):return {'verdict':None,'reasons':['review output was not the required JSON object']}
+ v=obj.get('verdict')
+ if v not in ('PASS','FAIL'):return {'verdict':None,'reasons':['review verdict must be PASS or FAIL']}
+ r=obj.get('reasons',[])
+ if not isinstance(r,list):r=[str(r)]
+ return {'verdict':v,'reasons':[str(x)[:500] for x in r][:20]}
+def kill_tree(p):
+ if os.name=='nt':subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],capture_output=True,creationflags=NO_WINDOW)
+ else:
+  try:os.killpg(p.pid,9)
+  except OSError:pass
+ try:p.wait(timeout=20)
+ except subprocess.TimeoutExpired:pass
+def run_tree(args,cwd,cap_s,stdin_text,cancel):
+ """Run a process tree hidden. Stops at cap_s or when the cancel file appears; the whole tree is killed in either case."""
+ if str(args[0]).lower().endswith(('.cmd','.bat')):args=['cmd','/c']+list(args)
+ t0=time.time()
+ p=subprocess.Popen(args,cwd=str(cwd),stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=NO_WINDOW,start_new_session=os.name!='nt')
+ status='done';out=err=b'';data=stdin_text.encode('utf-8') if stdin_text is not None else None
+ while True:
+  try:
+   out,err=p.communicate(input=data,timeout=1);break
+  except subprocess.TimeoutExpired:
+   data=None
+   if cancel.exists():status='cancelled';kill_tree(p);out,err=p.communicate();break
+   if time.time()-t0>cap_s:status='timeout';kill_tree(p);out,err=p.communicate();break
+ return {'status':status,'rc':p.returncode,'out':out.decode('utf-8','replace'),'err':err.decode('utf-8','replace')[-2000:],'seconds':round(time.time()-t0,1)}
+_SECRET=re.compile(r'(sk-[A-Za-z0-9_\-]{8,}|[A-Za-z0-9_\-]{40,})')
+def redact(o):
+ """Strip token-like keys and values from a saved CLI result."""
+ if isinstance(o,dict):return {k:redact(v) for k,v in o.items() if not re.search(r'token|secret|key|auth|credential|password',k,re.I)}
+ if isinstance(o,list):return [redact(x) for x in o]
+ if isinstance(o,str):return _SECRET.sub('[redacted]',o)
+ return o
+def haiku_call(prompt,cwd,tools,allow,cap_s,root,cancel,name):
+ """One non-interactive Claude Haiku call through the Claude Code CLI. Saves the redacted JSON result to root/name."""
+ args=[claude_exe(),'-p','--model','haiku','--output-format','json','--no-session-persistence','--strict-mcp-config',
+       '--permission-mode','dontAsk','--tools',*tools,'--allowedTools',*allow,'--disallowedTools',*GW_DISALLOWED]
+ r=run_tree(args,cwd,cap_s,prompt,cancel)
+ try:env=redact(json.loads(r['out']))
+ except ValueError:env={'unparsed_output_tail':_SECRET.sub('[redacted]',r['out'][-4000:])}
+ write(root/name,{'status':r['status'],'exit_code':r['rc'],'seconds':r['seconds'],'stderr_tail':_SECRET.sub('[redacted]',r['err'][-1000:]),'cli':env})
+ r['text']=env.get('result','') if isinstance(env,dict) and isinstance(env.get('result'),str) else ''
+ return r
+def run_check(c,work,pristine_man,cancel):
+ """Run one declared check. Returns {'id','type','passed','detail'}. Never runs free text."""
+ res={'id':c['id'],'type':c['type'],'passed':False}
+ try:
+  if c['type']=='python_tests':
+   d=work/c['dir']
+   if is_link(d) or not d.is_dir():res['detail']='dir missing';return res
+   r=run_tree([sys.executable,'-I','-B','-m','unittest','discover','-s',c['dir'],'-v'],work,CHECK_CAP_S,None,cancel)
+   res.update(passed=r['status']=='done' and r['rc']==0,detail=(r['status'],r['rc'],(r['err'] or '')[-600:]))
+   return res
+  target=work/c['path']
+  if c['type']!='unchanged' and is_link(target):res['detail']='link refused';return res
+  if c['type']=='file_exists':res['passed']=target.is_file();return res
+  if c['type']=='file_contains':
+   res['passed']=target.is_file() and c['text'] in target.read_text(encoding='utf-8',errors='replace');return res
+  if c['type']=='unchanged':
+   cur=manifest_of(target) if target.is_dir() else ({c['path']:sha(target)} if target.is_file() else {})
+   cur={(c['path']+'/'+k if target.is_dir() else k):v for k,v in cur.items()}
+   want={k:v for k,v in pristine_man.items() if k==c['path'] or k.startswith(c['path']+'/')}
+   res['passed']=bool(want) and cur==want;return res
+ except OSError as e:res['detail']=type(e).__name__;return res
+ return res
+def change_list(work,pristine_man):
+ cur=manifest_of(work)
+ added=[{'path':k,'sha256':v} for k,v in cur.items() if k not in pristine_man]
+ changed=[{'path':k,'sha256':v} for k,v in cur.items() if k in pristine_man and pristine_man[k]!=v]
+ removed=[k for k in pristine_man if k not in cur]
+ return added,changed,removed
+def unified_diff(pristine,work,added,changed,removed,cap=REVIEW_DIFF_CAP):
+ """Unified diff of work/ against the pristine copy, text files only, capped."""
+ import difflib
+ parts=[];size=0;rels=[a['path'] for a in added]+[c['path'] for c in changed]+list(removed)
+ for rel in sorted(set(rels)):
+  a=pristine/rel if (pristine/rel).is_file() else None
+  b=work/rel if (work/rel).is_file() else None
+  def txt(f):
+   if f is None:return []
+   raw=f.read_bytes()
+   if b'\x00' in raw:return None
+   return raw.decode('utf-8','replace').splitlines(True)
+  ta,tb=txt(a),txt(b)
+  if ta is None or tb is None:chunk='Binary file %s differs (not shown)\n'%rel
+  else:chunk=''.join(difflib.unified_diff(ta,tb,'pristine/'+rel,'work/'+rel))
+  if size+len(chunk.encode('utf-8'))>cap:parts.append('\n[diff truncated at %d bytes]\n'%cap);break
+  parts.append(chunk);size+=len(chunk.encode('utf-8'))
+ return ''.join(parts)
+def review_prompt(task,checks,results,diff):
+ return ('You are an independent reviewer. Another agent did the task below inside work/. You may read files in work/ '
+  'and the pristine copy under pristine/ with Read, Glob and Grep only. You cannot edit anything.\n\n'
+  'FOLLOW PE and Code Aid: read the PE canonical and the Code Aid canonical named in the notes if you need them.\n\n'
+  'TASK:\n'+task+'\n\nDECLARED CHECKS (the relay ran them; results below):\n'+json.dumps(results,indent=1)+
+  '\n\nUNIFIED DIFF of work/ against the pristine copy:\n'+diff+
+  '\n\nAnswer with ONLY a JSON object, no prose: {"verdict": "PASS" or "FAIL", "reasons": ["..."]}. '
+  'PASS only if the diff does what the task asks and nothing else changed.')
+def general_run(root):
+ """Run one general-work session: Haiku works in work/, the relay runs the declared checks itself, a second Haiku call reviews,
+ then the receipt is written. Nothing is copied out of the run folder."""
+ cancel=root/'CANCEL';recipe=read(root/'recipe.json');work=root/'work';pristine=root/'pristine'
+ man=read(root/'source_manifest.json') if (root/'source_manifest.json').exists() else {}
+ rec={'schema':'general-work-v1','task':recipe['task'],'checks_sha256':recipe.get('checks_sha256'),'code_aid_sha256':(recipe.get('code_aid') or {}).get('canonical_sha256'),'applied':False,'source':recipe.get('source') or None}
+ def finish(status,**extra):
+  write(root/'receipt.json',dict(rec,status=status,**extra))
+ try:
+  if cancel.exists():return finish('CANCELLED',error='cancelled before start')
+  PEP=CFG.get('pe_canonical_path','C:/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/PE_DRIVE_V0_2_16_CANONICAL.md');CAP=CFG.get('code_aid_canonical_path','C:/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/CODE_AID_CANONICAL_CURRENT.md')
+  prompt=('TASK (from the owner through the relay):\n'+recipe['task']+'\n\n'
+   'DECLARED CHECKS (fixed; the relay runs these after you finish):\n'+json.dumps([{k:v for k,v in c.items() if k!='id'} for c in recipe['checks']],indent=1)+'\n\n'
+   'Work only inside this folder. Do not touch anything outside it. Do not change the tests unless the task says so.\n'
+   'FOLLOW PE and Code Aid: before editing, read the PE canonical '+PEP+' and the Code Aid canonical '+CAP+' in full, then follow them.\n')
+  w=haiku_call(prompt,work,CLAUDE_TOOLS_WORK,CLAUDE_ALLOW_WORK,WORK_CAP_S,root,cancel,'haiku_work.json')
+  if w['status']=='cancelled':return finish('CANCELLED',error='cancelled while the work call ran')
+  if w['status']=='timeout':
+   added,changed,removed=change_list(work,man)
+   return finish('INCOMPLETE',stop_reason='WORK_TIMEOUT',error='work call exceeded %d s'%WORK_CAP_S,changed=changed,added=added,removed=removed,haiku_work_exit=w['rc'],haiku_work_seconds=w['seconds'])
+  results=[run_check(c,work,man,cancel) for c in recipe['checks']]
+  if cancel.exists():return finish('CANCELLED',error='cancelled after the work call')
+  checks_pass=all(r['passed'] for r in results)
+  added,changed,removed=change_list(work,man)
+  diff=unified_diff(pristine,work,added,changed,removed)
+  rprompt=review_prompt(recipe['task'],recipe['checks'],results,diff)
+  rv=haiku_call(rprompt,work,CLAUDE_TOOLS_REVIEW,CLAUDE_ALLOW_REVIEW,REVIEW_CAP_S,root,cancel,'haiku_review.json')
+  if rv['status']=='cancelled':return finish('CANCELLED',error='cancelled while the review call ran')
+  verdict_obj=parse_review(rv['text']) if rv['status']=='done' else {'verdict':None,'reasons':['review call ended with status %s'%rv['status']]}
+  status=general_status(checks_pass,verdict_obj['verdict'])
+  failed=[r['id'] for r in results if not r['passed']]
+  finish(status,checks=results,failed_checks=failed,review=verdict_obj,changed=changed,added=added,removed=removed,
+   haiku_work_exit=w['rc'],haiku_work_seconds=w['seconds'],haiku_review_exit=rv['rc'],haiku_review_seconds=rv['seconds'],
+   code_aid_sha256=rec['code_aid_sha256'])
+ except (OSError,ValueError,KeyError) as e:
+  finish('FAILED',error=type(e).__name__+': '+str(e)[:300])
+  raise
 def worker(root):
+ if read(root/'recipe.json').get('kind')=='general-work':return general_run(root)
  recipe=read(root/'recipe.json')
  why=recipe_problem(recipe,BASE)
  if why:raise ValueError('recipe refused: '+why)
