@@ -437,8 +437,11 @@ class HaikuCommandLine(unittest.TestCase):
         allow = rw.gw_allow_work()
         self.assertIn("Read(./**)", allow)
         reads = [a for a in allow if a.startswith("Read(")]
-        self.assertEqual(sorted(reads), sorted(["Read(./**)", "Read(//" + rw.pe_canonical_path().replace("\\", "/") + ")",
-                                                "Read(//" + rw.code_aid_canonical_path().replace("\\", "/") + ")"]))
+        # Claude Code matches absolute rules in POSIX form with a lowercase drive (probe4: //c/... allowed, /c/... denied).
+        self.assertEqual(sorted(reads), sorted(["Read(./**)",
+            "Read(//c/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/PE_DRIVE_V0_2_16_CANONICAL.md)",
+            "Read(//c/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/CODE_AID_CANONICAL_CURRENT.md)"]))
+        self.assertEqual(rw.posix_abs(rw.pe_canonical_path()), "//c/Users/Sophia/Documents/BrainworksPlugins/pe-gate/pe/PE_DRIVE_V0_2_16_CANONICAL.md")
 
     def test_review_call_reads_only_work_and_pristine(self):
         allow = rw.gw_allow_review()

@@ -340,7 +340,12 @@ def gw_allow_work():
  """Work call (cwd = work/): read, edit and write only inside the cwd, plus read of exactly the two canonical files the
  pe-gate hook needs (absolute permission rules: // prefix). No bare Read, Glob or Grep: those would reach any file on the PC."""
  return ['Read(./**)','Glob(./**)','Grep(./**)','Edit(./**)','Write(./**)',
-  'Read(//'+pe_canonical_path().replace('\\','/').lstrip('/')+')','Read(//'+code_aid_canonical_path().replace('\\','/').lstrip('/')+')']
+  'Read('+posix_abs(pe_canonical_path())+')','Read('+posix_abs(code_aid_canonical_path())+')']
+def posix_abs(p):
+ """Absolute permission-rule form Claude Code matches on Windows: //<lowercase drive>/rest (probe4: //c/... allowed, /c/... denied)."""
+ m=re.match(r'^([A-Za-z]):[/\\](.*)$',p.replace('\\','/'))
+ if not m:raise ValueError('GW_RULE_REFUSED: canonical path must be an absolute drive path: %r'%p)
+ return '//'+m.group(1).lower()+'/'+m.group(2)
 def gw_allow_review():
  """Review call (cwd = run folder): read-only, only work/ and pristine/."""
  return ['Read(./work/**)','Glob(./work/**)','Grep(./work/**)','Read(./pristine/**)','Glob(./pristine/**)','Grep(./pristine/**)']
